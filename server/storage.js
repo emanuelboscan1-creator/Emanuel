@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { ensureSchema, isMissingTableError } from './migrate.js';
 
 /**
  * Guardado de las confirmaciones del dojo.
@@ -273,16 +274,36 @@ export function createStorage() {
 
     async init() {
       try {
-        // Si la base no responde o le faltan las tablas, la app sigue viva con el respaldo.
         await supabaseBackend.init();
         active = supabaseBackend;
+        return;
       } catch (error) {
+        // Si solo faltan las tablas, las creamos ahora mismo y volvemos a probar.
+        if (isMissingTableError(error.message)) {
+          try {
+            console.log('[datos] faltan las tablas del dojo en Supabase; creándolas…');
+            await ensureSchema();
+            await supabaseBackend.init();
+            active = supabaseBackend;
+            console.log('[datos] tablas listas: las confirmaciones se guardan en Supabase.');
+            return;
+          } catch (migrationError) {
+            fallbackReason = `${error.message} | no se pudieron crear las tablas: ${migrationError.message}`;
+            active = fileBackend;
+            console.error(`[datos] ${fallbackReason}`);
+            console.error('[datos] usando el respaldo local mientras tanto.');
+            await fileBackend.init();
+            return;
+          }
+        }
+
+        // Cualquier otro fallo: la app sigue viva con el respaldo local.
         fallbackReason = error.message;
         active = fileBackend;
         console.error(`[datos] Supabase no está listo: ${error.message}`);
         console.error('[datos] usando el respaldo local mientras tanto.');
+        await fileBackend.init();
       }
-      await active.init();
     },
 
     describe() {
