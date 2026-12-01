@@ -1,8 +1,10 @@
 /**
- * Prueba funcional de la API del dojo (sin base de datos externa).
+ * Prueba funcional de la API del dojo, sin base de datos externa.
  *
- * Levanta el servidor con almacenamiento en archivo temporal y comprueba el
- * ciclo completo: clases, confirmar, lista compartida, duplicado y cancelar.
+ * Escenario 1: almacenamiento en archivo. Ciclo completo de la API.
+ * Escenario 2: credenciales de base de datos que no responden. La app debe
+ *              seguir funcionando con el respaldo y avisar en /api/health.
+ *
  * Falla con código distinto de 0 si algo no se cumple.
  */
 
@@ -12,17 +14,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
-const PORT = 4599;
-const BASE = `http://127.0.0.1:${PORT}`;
 const TZ = 'America/Caracas';
 
-const dataDir = await mkdtemp(path.join(tmpdir(), 'dojo-api-check-'));
-
-const env = {
-  ...process.env,
-  PORT: String(PORT),
-  DATA_DIR: dataDir,
-  // Sin credenciales: la prueba usa el almacenamiento en archivo.
+// La prueba nunca debe tocar una base real.
+const NO_CREDENTIALS = {
   SUPABASE_URL: '',
   SUPABASE_ANON_KEY: '',
   SUPABASE_SERVICE_ROLE_KEY: '',
@@ -30,39 +25,55 @@ const env = {
   VITE_SUPABASE_ANON_KEY: '',
 };
 
-const child = spawn(process.execPath, ['server/index.js'], {
-  env,
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
+async function startServer(port, extraEnv = {}) {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'dojo-api-check-'));
+  const child = spawn(process.execPath, ['server/index.js'], {
+    env: { ...process.env, ...NO_CREDENTIALS, ...extraEnv, PORT: String(port), DATA_DIR: dataDir },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 
-let serverLog = '';
-child.stdout.on('data', (chunk) => {
-  serverLog += chunk.toString();
-});
-child.stderr.on('data', (chunk) => {
-  serverLog += chunk.toString();
-});
+  let log = '';
+  child.stdout.on('data', (chunk) => {
+    log += chunk.toString();
+  });
+  child.stderr.on('data', (chunk) => {
+    log += chunk.toString();
+  });
 
-function cleanup() {
-  if (!child.killed) child.kill('SIGKILL');
-}
-
-async function waitForServer() {
-  const deadline = Date.now() + 15000;
+  const base = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + 20000;
+  let health = null;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${BASE}/api/health`);
-      if (response.ok) return await response.json();
+      const response = await fetch(`${base}/api/health`);
+      if (response.ok) {
+        health = await response.json();
+        break;
+      }
     } catch {
       /* todavía arrancando */
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  throw new Error(`El servidor no respondió a tiempo. Log:\n${serverLog}`);
+
+  if (!health) {
+    child.kill('SIGKILL');
+    throw new Error(`El servidor no respondió a tiempo. Log:\n${log}`);
+  }
+
+  return {
+    base,
+    health,
+    getLog: () => log,
+    async stop() {
+      if (!child.killed) child.kill('SIGKILL');
+      await rm(dataDir, { recursive: true, force: true }).catch(() => {});
+    },
+  };
 }
 
-async function api(pathname, init) {
-  const response = await fetch(`${BASE}${pathname}`, {
+async function api(base, pathname, init) {
+  const response = await fetch(`${base}${pathname}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
   });
@@ -78,77 +89,118 @@ async function api(pathname, init) {
   return { status: response.status, body };
 }
 
+/* ------------------------ Escenario 1: archivo local ----------------------- */
+
+async function checkFileStorage() {
+  const server = await startServer(4599);
+  try {
+    const { base, health } = server;
+    assert.equal(health.ok, true, 'health debe responder ok');
+    assert.equal(health.mode, 'file', 'sin credenciales el almacenamiento es archivo');
+    assert.equal(health.fallback_reason, undefined, 'sin credenciales no hay motivo de respaldo');
+
+    // 1. Las dos clases del dojo (niños 19:00, juveniles 20:00)
+    const classes = await api(base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(classes.status, 200, 'GET /api/classes debe responder 200');
+    assert.equal(classes.body.classes.length, 2, 'deben existir dos clases');
+    const ninos = classes.body.classes.find((row) => row.id.startsWith('ninos-'));
+    const juveniles = classes.body.classes.find((row) => row.id.startsWith('juveniles-'));
+    assert.ok(ninos && juveniles, 'las clases deben ser niños y juveniles');
+    assert.equal(ninos.hour, 19, 'la clase de niños es a las 19:00');
+    assert.equal(juveniles.hour, 20, 'la clase de juveniles es a las 20:00');
+    assert.equal(ninos.max_capacity, 35, 'el cupo es de 35 alumnos');
+
+    // 2. Confirmar desde un teléfono
+    const created = await api(base, '/api/confirmations', {
+      method: 'POST',
+      body: JSON.stringify({ class_id: ninos.id, student_name: 'Ana Pérez', tz: TZ }),
+    });
+    assert.equal(created.status, 201, 'confirmar debe responder 201');
+    assert.ok(created.body.confirmation.id, 'la confirmación debe tener id');
+    assert.ok(created.body.confirmation.created_at, 'la confirmación debe guardar la hora');
+
+    // 3. Otro teléfono ve la misma lista
+    const listed = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(listed.status, 200, 'GET /api/confirmations debe responder 200');
+    assert.equal(listed.body.confirmations.length, 1, 'la lista compartida debe tener 1 alumno');
+    assert.equal(listed.body.confirmations[0].student_name, 'Ana Pérez');
+
+    // 4. No se puede confirmar dos veces el mismo nombre
+    const duplicate = await api(base, '/api/confirmations', {
+      method: 'POST',
+      body: JSON.stringify({ class_id: ninos.id, student_name: 'ana perez', tz: TZ }),
+    });
+    assert.equal(duplicate.status, 409, 'un nombre repetido debe rechazarse con 409');
+
+    // 5. Nombre demasiado corto
+    const tooShort = await api(base, '/api/confirmations', {
+      method: 'POST',
+      body: JSON.stringify({ class_id: ninos.id, student_name: 'Al', tz: TZ }),
+    });
+    assert.equal(tooShort.status, 400, 'un nombre de menos de 3 letras debe rechazarse');
+
+    // 6. Clase inexistente
+    const unknownClass = await api(base, '/api/confirmations', {
+      method: 'POST',
+      body: JSON.stringify({ class_id: 'ninos-1999-01-01', student_name: 'Luis Gómez', tz: TZ }),
+    });
+    assert.equal(unknownClass.status, 404, 'una clase vieja debe responder 404');
+
+    // 7. Cancelar la confirmación
+    const removed = await api(
+      base,
+      `/api/confirmations/${created.body.confirmation.id}?tz=${encodeURIComponent(TZ)}`,
+      { method: 'DELETE' },
+    );
+    assert.equal(removed.status, 204, 'cancelar debe responder 204');
+
+    const afterDelete = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(afterDelete.body.confirmations.length, 0, 'la lista debe quedar vacía');
+
+    const missing = await api(base, '/api/confirmations/no-existe', { method: 'DELETE' });
+    assert.equal(missing.status, 404, 'cancelar algo inexistente debe responder 404');
+  } finally {
+    await server.stop();
+  }
+}
+
+/* ------------------ Escenario 2: base de datos no disponible ---------------- */
+
+async function checkFallbackWhenDatabaseFails() {
+  const server = await startServer(4598, {
+    // Puerto cerrado: simula una base caída o sin tablas creadas.
+    SUPABASE_URL: 'http://127.0.0.1:1',
+    SUPABASE_ANON_KEY: 'clave-de-prueba',
+  });
+  try {
+    const { base, health } = server;
+    assert.equal(health.mode, 'file', 'si la base no responde se usa el respaldo');
+    assert.ok(health.fallback_reason, 'health debe explicar por qué no usa la base');
+
+    const classes = await api(base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(classes.status, 200, 'la app debe seguir sirviendo las clases');
+
+    const ninos = classes.body.classes.find((row) => row.id.startsWith('ninos-'));
+    const created = await api(base, '/api/confirmations', {
+      method: 'POST',
+      body: JSON.stringify({ class_id: ninos.id, student_name: 'Carlos Rivas', tz: TZ }),
+    });
+    assert.equal(created.status, 201, 'confirmar debe seguir funcionando con el respaldo');
+
+    const listed = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(listed.body.confirmations.length, 1, 'la confirmación debe guardarse en el respaldo');
+  } finally {
+    await server.stop();
+  }
+}
+
 try {
-  const health = await waitForServer();
-  assert.equal(health.ok, true, 'health debe responder ok');
-  assert.equal(health.mode, 'file', 'sin credenciales el almacenamiento es archivo');
-
-  // 1. Las dos clases del dojo (niños 19:00, juveniles 20:00)
-  const classes = await api(`/api/classes?tz=${encodeURIComponent(TZ)}`);
-  assert.equal(classes.status, 200, 'GET /api/classes debe responder 200');
-  assert.equal(classes.body.classes.length, 2, 'deben existir dos clases');
-  const ninos = classes.body.classes.find((row) => row.id.startsWith('ninos-'));
-  const juveniles = classes.body.classes.find((row) => row.id.startsWith('juveniles-'));
-  assert.ok(ninos && juveniles, 'las clases deben ser niños y juveniles');
-  assert.equal(ninos.hour, 19, 'la clase de niños es a las 19:00');
-  assert.equal(juveniles.hour, 20, 'la clase de juveniles es a las 20:00');
-  assert.equal(ninos.max_capacity, 35, 'el cupo es de 35 alumnos');
-
-  // 2. Confirmar desde un teléfono
-  const created = await api('/api/confirmations', {
-    method: 'POST',
-    body: JSON.stringify({ class_id: ninos.id, student_name: 'Ana Pérez', tz: TZ }),
-  });
-  assert.equal(created.status, 201, 'confirmar debe responder 201');
-  assert.ok(created.body.confirmation.id, 'la confirmación debe tener id');
-  assert.ok(created.body.confirmation.created_at, 'la confirmación debe guardar la hora');
-
-  // 3. Otro teléfono ve la misma lista
-  const listed = await api(`/api/confirmations?tz=${encodeURIComponent(TZ)}`);
-  assert.equal(listed.status, 200, 'GET /api/confirmations debe responder 200');
-  assert.equal(listed.body.confirmations.length, 1, 'la lista compartida debe tener 1 alumno');
-  assert.equal(listed.body.confirmations[0].student_name, 'Ana Pérez');
-
-  // 4. No se puede confirmar dos veces el mismo nombre
-  const duplicate = await api('/api/confirmations', {
-    method: 'POST',
-    body: JSON.stringify({ class_id: ninos.id, student_name: 'ana perez', tz: TZ }),
-  });
-  assert.equal(duplicate.status, 409, 'un nombre repetido debe rechazarse con 409');
-
-  // 5. Nombre demasiado corto
-  const tooShort = await api('/api/confirmations', {
-    method: 'POST',
-    body: JSON.stringify({ class_id: ninos.id, student_name: 'Al', tz: TZ }),
-  });
-  assert.equal(tooShort.status, 400, 'un nombre de menos de 3 letras debe rechazarse');
-
-  // 6. Clase inexistente
-  const unknownClass = await api('/api/confirmations', {
-    method: 'POST',
-    body: JSON.stringify({ class_id: 'ninos-1999-01-01', student_name: 'Luis Gómez', tz: TZ }),
-  });
-  assert.equal(unknownClass.status, 404, 'una clase vieja debe responder 404');
-
-  // 7. Cancelar la confirmación
-  const removed = await api(
-    `/api/confirmations/${created.body.confirmation.id}?tz=${encodeURIComponent(TZ)}`,
-    { method: 'DELETE' },
-  );
-  assert.equal(removed.status, 204, 'cancelar debe responder 204');
-
-  const afterDelete = await api(`/api/confirmations?tz=${encodeURIComponent(TZ)}`);
-  assert.equal(afterDelete.body.confirmations.length, 0, 'la lista debe quedar vacía');
-
-  const missing = await api('/api/confirmations/no-existe', { method: 'DELETE' });
-  assert.equal(missing.status, 404, 'cancelar algo inexistente debe responder 404');
-
-  console.log('API del dojo: todas las comprobaciones pasaron (7 casos).');
+  await checkFileStorage();
+  console.log('Escenario 1 (archivo): 7 casos correctos.');
+  await checkFallbackWhenDatabaseFails();
+  console.log('Escenario 2 (base caída): respaldo activo y avisado en /api/health.');
+  console.log('API del dojo: todas las comprobaciones pasaron.');
 } catch (error) {
   console.error('FALLO en la prueba de la API:', error.message);
-  if (serverLog) console.error('--- log del servidor ---\n' + serverLog);
   process.exitCode = 1;
-} finally {
-  cleanup();
-  await rm(dataDir, { recursive: true, force: true }).catch(() => {});
 }

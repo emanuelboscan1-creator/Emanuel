@@ -78,7 +78,9 @@ function createSupabaseBackend({ url, key }) {
     mode: 'supabase',
 
     async init() {
-      // La conexión se comprueba en cada consulta, así un corte de red no tumba la app.
+      // Comprobamos que las tablas existan antes de usarlas; si no, se usa el respaldo local.
+      await call(`${CONFIRMATIONS_TABLE}?select=id&limit=1`);
+      await call(`${SETTINGS_TABLE}?select=key&limit=1`);
     },
 
     describe() {
@@ -257,5 +259,42 @@ function createFileBackend() {
 
 export function createStorage() {
   const config = readSupabaseConfig();
-  return config ? createSupabaseBackend(config) : createFileBackend();
+  const fileBackend = createFileBackend();
+  if (!config) return fileBackend;
+
+  const supabaseBackend = createSupabaseBackend(config);
+  let active = supabaseBackend;
+  let fallbackReason = null;
+
+  return {
+    get mode() {
+      return active.mode;
+    },
+
+    async init() {
+      try {
+        // Si la base no responde o le faltan las tablas, la app sigue viva con el respaldo.
+        await supabaseBackend.init();
+        active = supabaseBackend;
+      } catch (error) {
+        fallbackReason = error.message;
+        active = fileBackend;
+        console.error(`[datos] Supabase no está listo: ${error.message}`);
+        console.error('[datos] usando el respaldo local mientras tanto.');
+      }
+      await active.init();
+    },
+
+    describe() {
+      const info = active.describe();
+      return fallbackReason ? { ...info, fallback_reason: fallbackReason } : info;
+    },
+
+    getTimeZone: () => active.getTimeZone(),
+    setTimeZone: (timeZone) => active.setTimeZone(timeZone),
+    listConfirmations: (classIds) => active.listConfirmations(classIds),
+    getConfirmation: (id) => active.getConfirmation(id),
+    addConfirmation: (row) => active.addConfirmation(row),
+    removeConfirmation: (id) => active.removeConfirmation(id),
+  };
 }
