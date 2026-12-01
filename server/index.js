@@ -1,8 +1,7 @@
 import { createServer } from 'node:http';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
-import crypto from 'node:crypto';
+import { createStorage } from './storage.js';
 
 /**
  * Servidor del dojo: sirve la app (dist) y una API compartida.
@@ -27,63 +26,8 @@ const CLASS_TEMPLATES = [
 
 /* ------------------------------- almacenamiento ------------------------------ */
 
-let dataDir = null;
-let store = { timeZone: null, confirmations: [] };
-let writeChain = Promise.resolve();
-
-async function ensureWritable(dir) {
-  await fs.mkdir(dir, { recursive: true });
-  const probe = path.join(dir, '.write-probe');
-  await fs.writeFile(probe, 'ok');
-  await fs.rm(probe, { force: true });
-}
-
-async function resolveDataDir() {
-  const candidates = [
-    process.env.DATA_DIR,
-    path.join(process.cwd(), 'data'),
-    path.join(os.tmpdir(), 'dojo-data'),
-  ].filter(Boolean);
-
-  for (const dir of candidates) {
-    try {
-      await ensureWritable(dir);
-      return dir;
-    } catch (error) {
-      console.warn(`[datos] no se puede escribir en ${dir}: ${error.message}`);
-    }
-  }
-  throw new Error('No hay ninguna carpeta escribible para guardar las confirmaciones.');
-}
-
-async function loadStore() {
-  const file = path.join(dataDir, 'store.json');
-  try {
-    const raw = await fs.readFile(file, 'utf8');
-    const parsed = JSON.parse(raw);
-    store = {
-      timeZone: typeof parsed.timeZone === 'string' ? parsed.timeZone : null,
-      confirmations: Array.isArray(parsed.confirmations) ? parsed.confirmations : [],
-    };
-  } catch (error) {
-    if (error.code !== 'ENOENT') console.error('[datos] no se pudo leer store.json:', error.message);
-  }
-}
-
-function persistStore() {
-  const target = path.join(dataDir, 'store.json');
-  const payload = JSON.stringify(store, null, 2);
-  writeChain = writeChain
-    .then(async () => {
-      const tmp = `${target}.${process.pid}.tmp`;
-      await fs.writeFile(tmp, payload, 'utf8');
-      await fs.rename(tmp, target);
-    })
-    .catch((error) => {
-      console.error('[datos] no se pudo guardar:', error.message);
-    });
-  return writeChain;
-}
+/** Supabase si hay credenciales; si no, archivo local. La API es la misma. */
+const storage = createStorage();
 
 /* ---------------------------------- horarios --------------------------------- */
 
@@ -128,13 +72,19 @@ function timeZoneParts(date, timeZone) {
 /** Zonas que usan servidores y navegadores automáticos: no sirven para fijar la del dojo. */
 const UNRELIABLE_ZONES = new Set(['UTC', 'Etc/UTC', 'Etc/GMT', 'Etc/GMT0', 'GMT', 'Etc/Universal']);
 
-function resolveTimeZone(requestTimeZone) {
+async function resolveTimeZone(requestTimeZone) {
   if (isValidTimeZone(process.env.DOJO_TIMEZONE)) return process.env.DOJO_TIMEZONE;
-  if (isValidTimeZone(store.timeZone)) return store.timeZone;
+
+  const saved = await storage.getTimeZone();
+  if (isValidTimeZone(saved)) return saved;
+
   if (isValidTimeZone(requestTimeZone) && !UNRELIABLE_ZONES.has(requestTimeZone)) {
     // La primera persona que abre la app desde el dojo fija la zona horaria.
-    store.timeZone = requestTimeZone;
-    void persistStore();
+    try {
+      await storage.setTimeZone(requestTimeZone);
+    } catch (error) {
+      console.warn('[datos] no se pudo guardar la zona horaria:', error.message);
+    }
     return requestTimeZone;
   }
   return isValidTimeZone(requestTimeZone) ? requestTimeZone : DEFAULT_TIME_ZONE;
@@ -273,22 +223,20 @@ async function handleApi(request, response, url) {
   const { pathname } = url;
 
   if (pathname === '/api/health') {
-    sendJson(response, 200, { ok: true, dataDir });
+    sendJson(response, 200, { ok: true, ...storage.describe() });
     return true;
   }
 
   if (pathname === '/api/classes' && request.method === 'GET') {
-    const timeZone = resolveTimeZone(url.searchParams.get('tz'));
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
     sendJson(response, 200, { time_zone: timeZone, classes: activeClasses(timeZone) });
     return true;
   }
 
   if (pathname === '/api/confirmations' && request.method === 'GET') {
-    const timeZone = resolveTimeZone(url.searchParams.get('tz'));
-    const activeIds = new Set(activeClasses(timeZone).map((row) => row.id));
-    const confirmations = store.confirmations
-      .filter((row) => activeIds.has(row.class_id))
-      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    const classIds = activeClasses(timeZone).map((row) => row.id);
+    const confirmations = await storage.listConfirmations(classIds);
     sendJson(response, 200, { confirmations });
     return true;
   }
@@ -302,7 +250,7 @@ async function handleApi(request, response, url) {
       return true;
     }
 
-    const timeZone = resolveTimeZone(body.tz);
+    const timeZone = await resolveTimeZone(body.tz);
     const classes = activeClasses(timeZone);
     const target = classes.find((row) => row.id === body.class_id);
     const studentName = cleanName(body.student_name);
@@ -320,7 +268,7 @@ async function handleApi(request, response, url) {
       return true;
     }
 
-    const rowsForClass = store.confirmations.filter((row) => row.class_id === target.id);
+    const rowsForClass = await storage.listConfirmations([target.id]);
     if (rowsForClass.length >= target.max_capacity) {
       sendJson(response, 409, { error: 'Ya no quedan lugares en esta clase.' });
       return true;
@@ -330,34 +278,28 @@ async function handleApi(request, response, url) {
       return true;
     }
 
-    const confirmation = {
-      id: crypto.randomUUID(),
+    const confirmation = await storage.addConfirmation({
       class_id: target.id,
       student_name: studentName,
-      created_at: new Date().toISOString(),
-    };
-    store.confirmations.push(confirmation);
-    await persistStore();
+    });
     sendJson(response, 201, { confirmation });
     return true;
   }
 
   if (pathname.startsWith('/api/confirmations/') && request.method === 'DELETE') {
     const id = decodeURIComponent(pathname.slice('/api/confirmations/'.length));
-    const index = store.confirmations.findIndex((row) => row.id === id);
-    if (index === -1) {
+    const existing = await storage.getConfirmation(id);
+    if (!existing) {
       sendJson(response, 404, { error: 'Esa confirmación ya no existe.' });
       return true;
     }
-    const [removed] = store.confirmations.splice(index, 1);
-    const timeZone = resolveTimeZone(url.searchParams.get('tz'));
-    const target = activeClasses(timeZone).find((row) => row.id === removed.class_id);
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    const target = activeClasses(timeZone).find((row) => row.id === existing.class_id);
     if (target && confirmationsClosed(target.date, timeZone)) {
-      store.confirmations.push(removed);
       sendJson(response, 403, { error: 'La lista de esa clase ya está cerrada (18:30).' });
       return true;
     }
-    await persistStore();
+    await storage.removeConfirmation(id);
     response.writeHead(204).end();
     return true;
   }
@@ -383,15 +325,23 @@ const server = createServer(async (request, response) => {
     response.end('Método no permitido');
   } catch (error) {
     console.error('[servidor] error inesperado:', error);
-    if (!response.headersSent) sendJson(response, 500, { error: 'Error interno del servidor.' });
-    else response.end();
+    if (response.headersSent) {
+      response.end();
+      return;
+    }
+    if (error?.code === 'STORAGE_UNAVAILABLE') {
+      sendJson(response, 503, {
+        error: 'La base de datos no responde en este momento. Inténtalo otra vez en un minuto.',
+      });
+      return;
+    }
+    sendJson(response, 500, { error: 'Error interno del servidor.' });
   }
 });
 
 async function start() {
-  dataDir = await resolveDataDir();
-  await loadStore();
-  console.log(`[datos] guardando confirmaciones en ${dataDir}`);
+  await storage.init();
+  console.log('[datos] almacenamiento:', JSON.stringify(storage.describe()));
   server.listen(PORT, HOST, () => {
     console.log(`[dojo] escuchando en http://${HOST}:${PORT}`);
   });
