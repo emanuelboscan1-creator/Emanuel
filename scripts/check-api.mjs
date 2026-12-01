@@ -12,7 +12,9 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import assert from 'node:assert/strict';
+import { isMissingTableError } from '../server/migrate.js';
 
 const TZ = 'America/Caracas';
 
@@ -23,6 +25,9 @@ const NO_CREDENTIALS = {
   SUPABASE_SERVICE_ROLE_KEY: '',
   VITE_SUPABASE_URL: '',
   VITE_SUPABASE_ANON_KEY: '',
+  // La conexión directa a PostgreSQL nunca debe usarse desde la prueba.
+  DATABASE_URL: '',
+  SUPABASE_DB_CA_CERT: '',
 };
 
 async function startServer(port, extraEnv = {}) {
@@ -194,11 +199,64 @@ async function checkFallbackWhenDatabaseFails() {
   }
 }
 
+/* ------------- Escenario 3: base conectada pero sin tablas creadas ---------- */
+
+async function checkMissingTables() {
+  // Servidor falso que responde igual que Supabase cuando falta la tabla.
+  const stub = http.createServer((req, res) => {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        code: 'PGRST205',
+        message: "Could not find the table 'public.dojo_confirmations' in the schema cache",
+      }),
+    );
+  });
+  await new Promise((resolve) => stub.listen(4596, '127.0.0.1', resolve));
+
+  const server = await startServer(4597, {
+    SUPABASE_URL: 'http://127.0.0.1:4596',
+    SUPABASE_ANON_KEY: 'clave-de-prueba',
+    DATABASE_URL: '',
+  });
+  try {
+    const { base, health } = server;
+    assert.equal(health.mode, 'file', 'sin tablas debe usarse el respaldo');
+    assert.match(health.fallback_reason, /tablas/i, 'el aviso debe hablar de las tablas');
+
+    const classes = await api(base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(classes.status, 200, 'la app debe seguir sirviendo las clases');
+    const ninos = classes.body.classes.find((row) => row.id.startsWith('ninos-'));
+
+    const created = await api(base, '/api/confirmations', {
+      method: 'POST',
+      body: JSON.stringify({ class_id: ninos.id, student_name: 'María Díaz', tz: TZ }),
+    });
+    assert.equal(created.status, 201, 'confirmar debe funcionar mientras se preparan las tablas');
+  } finally {
+    await server.stop();
+    await new Promise((resolve) => stub.close(resolve));
+  }
+}
+
 try {
+  // Detección del aviso de tabla inexistente frente a un error de conexión.
+  assert.equal(
+    isMissingTableError('La base de datos respondió 404: {"code":"PGRST205"}'),
+    true,
+    'debe reconocer una tabla inexistente',
+  );
+  assert.equal(
+    isMissingTableError('No pudimos conectar con la base de datos: ECONNREFUSED'),
+    false,
+    'un fallo de conexión no es una tabla inexistente',
+  );
   await checkFileStorage();
   console.log('Escenario 1 (archivo): 7 casos correctos.');
   await checkFallbackWhenDatabaseFails();
   console.log('Escenario 2 (base caída): respaldo activo y avisado en /api/health.');
+  await checkMissingTables();
+  console.log('Escenario 3 (sin tablas): la app avisa y sigue funcionando.');
   console.log('API del dojo: todas las comprobaciones pasaron.');
 } catch (error) {
   console.error('FALLO en la prueba de la API:', error.message);
