@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
+/* Las fuentes se cargan con <link> en index.html para no bloquear el primer pintado. */
 
 @tailwind base;
 @tailwind components;
