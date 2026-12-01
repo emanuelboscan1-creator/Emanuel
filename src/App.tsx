@@ -185,8 +185,8 @@ export default function App() {
           <div className="flex items-center gap-3">
             <DojoEmblem className="h-12 w-12" />
             <div>
-              <p className="font-display text-[10px] uppercase tracking-[0.4em] text-gold-600">
-                空手 · Karate
+              <p className="font-display text-[10px] uppercase tracking-[0.3em] text-gold-600">
+                空手 · Karate Kyokushin
               </p>
               <h1 className="gold-text font-display text-2xl font-bold uppercase leading-none tracking-[0.16em] sm:text-[26px]">
                 Dojo Kemono
