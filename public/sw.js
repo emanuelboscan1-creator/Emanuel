@@ -2,7 +2,7 @@
    - Navegación: red primero, con respaldo en el shell guardado.
    - Archivos con hash y recursos propios: caché primero, actualizando en segundo plano.
    - Peticiones a Supabase u otros dominios: siempre a la red (datos siempre frescos). */
-const CACHE = 'dojo-kemono-v1';
+const CACHE = 'dojo-kemono-v2';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/logo-dojo.png'];
 
 self.addEventListener('install', (event) => {
@@ -31,6 +31,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // La lista de confirmados se pide siempre al servidor: nada de caché.
+  if (url.pathname.startsWith('/api/')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
