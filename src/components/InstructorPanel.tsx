@@ -1,6 +1,13 @@
-import { Users, X } from 'lucide-react';
+import { Clock, Lock, Users, X } from 'lucide-react';
 import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
-import { classHourRange, formatClassDate, initials } from '@/lib/format';
+import {
+  classDisplayName,
+  classHourRange,
+  formatClassDate,
+  formatConfirmationTime,
+  initials,
+  isConfirmationClosed,
+} from '@/lib/format';
 
 interface InstructorPanelProps {
   classes: DojoClass[];
@@ -8,18 +15,24 @@ interface InstructorPanelProps {
   onRemove: (confirmation: ClassConfirmation) => void;
 }
 
-export default function InstructorPanel({ classes, confirmations, onRemove }: InstructorPanelProps) {
+export default function InstructorPanel({
+  classes,
+  confirmations,
+  onRemove,
+}: InstructorPanelProps) {
   if (classes.length === 0) return null;
 
   return (
-    <section className="rounded-2xl border border-ink-200 bg-white p-5 shadow-sm sm:p-6">
+    <section className="rounded-2xl border border-gold-500/25 bg-ink-900/60 p-5 shadow-lg shadow-black/40 sm:p-6">
       <div className="flex items-center gap-3">
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gold-500 text-ink-950">
-          <Users className="h-4 w-4" />
+        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-gold-400 to-gold-700 text-ink-950">
+          <Users className="h-5 w-5" />
         </span>
         <div>
-          <h2 className="font-display text-xl font-semibold text-ink-900">Lista del sensei</h2>
-          <p className="text-sm text-ink-500">Alumnos confirmados por clase y horario</p>
+          <h2 className="font-display text-xl font-semibold uppercase tracking-[0.12em] text-gold-300">
+            Lista del sensei
+          </h2>
+          <p className="text-sm text-ink-400">Alumnos confirmados, con la hora de su confirmación</p>
         </div>
       </div>
 
@@ -27,44 +40,65 @@ export default function InstructorPanel({ classes, confirmations, onRemove }: In
         {classes.map((dojoClass) => {
           const list = confirmations.filter((c) => c.class_id === dojoClass.id);
           const { weekday, date } = formatClassDate(dojoClass.starts_at);
+          const closed = isConfirmationClosed(dojoClass.starts_at);
+
           return (
             <div
               key={dojoClass.id}
-              className="rounded-xl border border-ink-200 bg-ink-50/60 p-4"
+              className="rounded-xl border border-ink-800 bg-ink-950/70 p-4"
             >
               <div className="flex items-baseline justify-between gap-2">
-                <h3 className="font-semibold text-ink-900">{dojoClass.title}</h3>
-                <span className="shrink-0 rounded-full bg-ink-950 px-2.5 py-0.5 text-xs font-semibold text-gold-400">
+                <h3 className="font-display text-base font-semibold uppercase tracking-wide text-white">
+                  {classDisplayName(dojoClass)}
+                </h3>
+                <span className="shrink-0 rounded-full border border-gold-500/40 bg-gold-500/10 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-gold-300">
                   {classHourRange(dojoClass.starts_at)}
                 </span>
               </div>
-              <p className="mt-0.5 text-xs capitalize text-ink-500">
-                {weekday} {date} · {list.length}/{dojoClass.max_capacity} alumnos
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500">
+                <span className="capitalize">
+                  {weekday} {date}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {list.length}/{dojoClass.max_capacity} alumnos
+                </span>
+                {closed && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-ink-800 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+                    <Lock className="h-3 w-3" />
+                    Cerrada
+                  </span>
+                )}
               </p>
 
               {list.length === 0 ? (
-                <p className="mt-3 rounded-lg border border-dashed border-ink-300 bg-white px-3 py-4 text-center text-sm text-ink-400">
+                <p className="mt-3 rounded-lg border border-dashed border-ink-800 bg-ink-950 px-3 py-4 text-center text-sm text-ink-500">
                   Nadie ha confirmado aún
                 </p>
               ) : (
-                <ul className="mt-3 space-y-2">
+                <ul className="scrollbar-gold mt-3 max-h-64 space-y-1.5 overflow-y-auto pr-1">
                   {list.map((c, i) => (
                     <li
                       key={c.id}
-                      className="flex items-center gap-3 rounded-lg bg-white px-3 py-2"
+                      className="flex items-center gap-2.5 rounded-lg border border-ink-800 bg-ink-900/70 px-2.5 py-1.5"
                     >
-                      <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-950 text-[10px] font-bold text-gold-400">
+                      <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-gold-400 to-gold-700 text-[10px] font-bold text-ink-950">
                         {initials(c.student_name)}
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-800">
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-100">
                         {c.student_name}
                       </span>
-                      <span className="text-xs text-ink-400">#{i + 1}</span>
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold tabular-nums text-gold-400">
+                        <Clock className="h-3 w-3" />
+                        {formatConfirmationTime(c.created_at)}
+                      </span>
+                      <span className="shrink-0 text-[10px] tabular-nums text-ink-600">#{i + 1}</span>
                       <button
                         type="button"
                         onClick={() => onRemove(c)}
                         title="Quitar de la lista"
-                        className="rounded p-1 text-ink-300 transition hover:bg-vermilion-50 hover:text-vermilion-600"                      >
+                        className="shrink-0 rounded p-1 text-ink-600 transition hover:bg-vermilion-600/15 hover:text-vermilion-400"
+                      >
                         <X className="h-4 w-4" />
                       </button>
                     </li>

@@ -1,3 +1,8 @@
+/** Hora límite (local) para confirmar asistencia: 18:30 del día de la clase. */
+export const CONFIRM_CUTOFF_HOUR = 18;
+export const CONFIRM_CUTOFF_MINUTE = 30;
+export const CONFIRM_CUTOFF_LABEL = '18:30';
+
 export function formatClassDate(iso: string): { weekday: string; date: string; time: string } {
   const d = new Date(iso);
   const weekday = d.toLocaleDateString('es-ES', { weekday: 'long' });
@@ -10,6 +15,45 @@ export function classHourRange(iso: string): string {
   const d = new Date(iso);
   const startHour = d.getHours();
   return `${String(startHour).padStart(2, '0')}:00 - ${String(startHour + 1).padStart(2, '0')}:00`;
+}
+
+/** Hora exacta en la que el alumno confirmó (ej. "18:12"). */
+export function formatConfirmationTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString('es-ES', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+/** Momento en que se cierran las confirmaciones para una clase. */
+export function confirmationCloseAt(startsAt: string): Date {
+  const close = new Date(startsAt);
+  close.setHours(CONFIRM_CUTOFF_HOUR, CONFIRM_CUTOFF_MINUTE, 0, 0);
+  return close;
+}
+
+export function isConfirmationClosed(startsAt: string, now: Date = new Date()): boolean {
+  return now.getTime() >= confirmationCloseAt(startsAt).getTime();
+}
+
+export function minutesUntilClose(startsAt: string, now: Date = new Date()): number {
+  return Math.round((confirmationCloseAt(startsAt).getTime() - now.getTime()) / 60000);
+}
+
+/**
+ * Nombre visible de cada clase según su horario:
+ * 19:00 → "Clase Niños", 20:00 → "Clase Juveniles".
+ * Cualquier otro horario conserva el título guardado en la base de datos.
+ */
+const HOUR_TITLES: Record<number, string> = {
+  19: 'Clase Niños',
+  20: 'Clase Juveniles',
+};
+
+export function classDisplayName(dojoClass: { title: string; starts_at: string }): string {
+  const hour = new Date(dojoClass.starts_at).getHours();
+  return HOUR_TITLES[hour] ?? dojoClass.title;
 }
 
 export function initials(name: string): string {

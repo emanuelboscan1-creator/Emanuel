@@ -4,7 +4,7 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        display: ['"Cormorant Garamond"', 'serif'],
+        display: ['"Oswald"', '"Inter"', 'system-ui', 'sans-serif'],
         sans: ['"Inter"', 'system-ui', 'sans-serif'],
       },
       colors: {
@@ -19,7 +19,7 @@ export default {
           700: '#403c2f',
           800: '#2a271e',
           900: '#1a1812',
-          950: '#0f0e0a',
+          950: '#0b0a07',
         },
         gold: {
           50: '#fbf9eb',
@@ -34,18 +34,30 @@ export default {
           900: '#5c3e1e',
           950: '#331f0c',
         },
-        bamboo: {
-          50: '#f2f7f2',
-          100: '#e0ece0',
-          200: '#c2d9c4',
-          300: '#99bd9d',
-          400: '#6f9d77',
-          500: '#4f805a',
-          600: '#3b6748',
-          700: '#30523b',
-          800: '#284231',
-          900: '#223729',
+        vermilion: {
+          50: '#fdf3f0',
+          100: '#fbe3dc',
+          200: '#f6c4b6',
+          300: '#ef9b83',
+          400: '#e56b4c',
+          500: '#d94a28',
+          600: '#bc3618',
+          700: '#9a2a14',
+          800: '#7c2414',
+          900: '#662115',
         },
+      },
+      boxShadow: {
+        gold: '0 0 0 1px rgba(201,162,39,0.35), 0 20px 45px -25px rgba(201,162,39,0.45)',
+      },
+      keyframes: {
+        'fade-up': {
+          from: { opacity: '0', transform: 'translateY(12px)' },
+          to: { opacity: '1', transform: 'translateY(0)' },
+        },
+      },
+      animation: {
+        'fade-up': 'fade-up 0.45s ease-out both',
       },
     },
   },

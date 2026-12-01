@@ -1,9 +1,19 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL ?? '') as string;
+const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '') as string;
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+/**
+ * Si faltan las claves el cliente no puede hablar con Supabase.
+ * La app lo detecta y funciona en modo demostración (ver `@/lib/store`).
+ */
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+export const supabase = createClient(
+  isSupabaseConfigured ? supabaseUrl : 'https://not-configured.supabase.co',
+  isSupabaseConfigured ? supabaseAnonKey : 'not-configured-anon-key',
+  { auth: { persistSession: false } },
+);
 
 export interface DojoClass {
   id: string;
