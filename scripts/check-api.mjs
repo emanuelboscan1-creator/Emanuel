@@ -212,7 +212,7 @@ async function checkMissingTables() {
       }),
     );
   });
-  await new Promise((resolve) => stub.listen(4596, '127.0.0.1', resolve));
+  await new Promise((resolve) => stub.listen(4596, '0.0.0.0', resolve));
 
   const server = await startServer(4597, {
     SUPABASE_URL: 'http://127.0.0.1:4596',
