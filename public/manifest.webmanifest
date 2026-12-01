@@ -1,0 +1,21 @@
+{
+  "name": "Dojo Kemono — Karate",
+  "short_name": "Dojo Kemono",
+  "description": "Confirma tu asistencia a las clases de karate del Sensei Felipe. Clase Niños 7:00 pm y Clase Juveniles 8:00 pm.",
+  "lang": "es",
+  "dir": "ltr",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#0b0a07",
+  "theme_color": "#0b0a07",
+  "categories": ["sports", "education"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
