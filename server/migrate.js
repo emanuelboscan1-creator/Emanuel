@@ -1,0 +1,107 @@
+import { Client } from 'pg';
+
+/**
+ * Prepara las tablas del dojo en la base de datos.
+ *
+ * Se ejecuta al arrancar el servidor y solo cuando la base responde que las
+ * tablas todavía no existen. Todas las sentencias son idempotentes, así que
+ * repetirlas no rompe nada ni borra confirmaciones.
+ */
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS dojo_confirmations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  class_id text NOT NULL,
+  student_name text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS dojo_confirmations_student_unique
+  ON dojo_confirmations (class_id, lower(student_name));
+
+CREATE INDEX IF NOT EXISTS dojo_confirmations_class_idx
+  ON dojo_confirmations (class_id);
+
+CREATE TABLE IF NOT EXISTS dojo_settings (
+  key text PRIMARY KEY,
+  value text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE dojo_confirmations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dojo_settings ENABLE ROW LEVEL SECURITY;
+
+GRANT SELECT, INSERT, DELETE ON dojo_confirmations TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON dojo_settings TO anon, authenticated;
+
+DROP POLICY IF EXISTS "Cualquiera puede ver las confirmaciones" ON dojo_confirmations;
+CREATE POLICY "Cualquiera puede ver las confirmaciones" ON dojo_confirmations
+FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Cualquiera puede confirmar" ON dojo_confirmations;
+CREATE POLICY "Cualquiera puede confirmar" ON dojo_confirmations
+FOR INSERT TO anon, authenticated WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Cualquiera puede cancelar una confirmacion" ON dojo_confirmations;
+CREATE POLICY "Cualquiera puede cancelar una confirmacion" ON dojo_confirmations
+FOR DELETE TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Cualquiera puede leer los ajustes" ON dojo_settings;
+CREATE POLICY "Cualquiera puede leer los ajustes" ON dojo_settings
+FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Cualquiera puede guardar los ajustes" ON dojo_settings;
+CREATE POLICY "Cualquiera puede guardar los ajustes" ON dojo_settings
+FOR INSERT TO anon, authenticated WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Cualquiera puede actualizar los ajustes" ON dojo_settings;
+CREATE POLICY "Cualquiera puede actualizar los ajustes" ON dojo_settings
+FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+`;
+
+function readConnectionString() {
+  const raw = (process.env.DATABASE_URL || '').trim();
+  if (!raw) return null;
+  // El cifrado se define con el certificado de abajo, no con parámetros de la URL.
+  return raw.replace(/[?&]sslmode=[^&]*/g, '');
+}
+
+function readCaCertificate() {
+  const raw = (process.env.SUPABASE_DB_CA_CERT || '').trim();
+  if (!raw) return null;
+  return raw.includes('\\n') ? raw.replace(/\\n/g, '\n') : raw;
+}
+
+/** ¿El error dice que falta la tabla (y no otra cosa)? */
+export function isMissingTableError(message) {
+  const text = String(message || '');
+  return (
+    text.includes('PGRST205') ||
+    text.includes('42P01') ||
+    /could not find the table/i.test(text) ||
+    /relation .*does not exist/i.test(text)
+  );
+}
+
+export async function ensureSchema() {
+  const connectionString = readConnectionString();
+  if (!connectionString) {
+    throw new Error('falta DATABASE_URL');
+  }
+
+  const ca = readCaCertificate();
+  const client = new Client({
+    connectionString,
+    ssl: { ca: ca ?? undefined, rejectUnauthorized: true },
+    connectionTimeoutMillis: 10000,
+    statement_timeout: 25000,
+    application_name: 'dojo-app',
+  });
+
+  await client.connect();
+  try {
+    await client.query(SCHEMA_SQL);
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
