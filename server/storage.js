@@ -1,0 +1,261 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+
+/**
+ * Guardado de las confirmaciones del dojo.
+ *
+ * Dos modos con la misma interfaz:
+ *  - `supabase`: base de datos compartida y permanente (cuando hay credenciales).
+ *  - `file`: archivo JSON local, respaldo para que la app nunca deje de funcionar.
+ *
+ * Interfaz: mode, init(), describe(), getTimeZone(), setTimeZone(tz),
+ * listConfirmations(classIds), getConfirmation(id),
+ * addConfirmation({ class_id, student_name }), removeConfirmation(id).
+ */
+
+const CONFIRMATIONS_TABLE = 'dojo_confirmations';
+const SETTINGS_TABLE = 'dojo_settings';
+const TIMEZONE_KEY = 'timezone';
+const SELECT_COLUMNS = 'select=id,class_id,student_name,created_at';
+
+function storageError(message) {
+  const error = new Error(message);
+  error.code = 'STORAGE_UNAVAILABLE';
+  return error;
+}
+
+function readSupabaseConfig() {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const key = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+
+  if (!url || !key) return null;
+  return { url, key };
+}
+
+/* --------------------------------- supabase -------------------------------- */
+
+function createSupabaseBackend({ url, key }) {
+  const baseHeaders = {
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+    'Content-Type': 'application/json',
+  };
+
+  async function call(pathAndQuery, init = {}) {
+    let response;
+    try {
+      response = await fetch(`${url}/rest/v1/${pathAndQuery}`, {
+        ...init,
+        headers: { ...baseHeaders, ...(init.headers ?? {}) },
+        cache: 'no-store',
+      });
+    } catch (error) {
+      throw storageError(`No pudimos conectar con la base de datos: ${error.message}`);
+    }
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw storageError(
+        `La base de datos respondió ${response.status}: ${detail.slice(0, 200)}`.trim(),
+      );
+    }
+
+    if (response.status === 204) return null;
+    const text = await response.text();
+    return text ? JSON.parse(text) : null;
+  }
+
+  return {
+    mode: 'supabase',
+
+    async init() {
+      // La conexión se comprueba en cada consulta, así un corte de red no tumba la app.
+    },
+
+    describe() {
+      let database = url;
+      try {
+        database = new URL(url).host;
+      } catch {
+        /* url ya viene limpia */
+      }
+      return { mode: 'supabase', database, table: CONFIRMATIONS_TABLE };
+    },
+
+    async getTimeZone() {
+      const rows = await call(`${SETTINGS_TABLE}?select=value&key=eq.${TIMEZONE_KEY}`);
+      return rows?.[0]?.value ?? null;
+    },
+
+    async setTimeZone(timeZone) {
+      await call(`${SETTINGS_TABLE}?on_conflict=key`, {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{ key: TIMEZONE_KEY, value: timeZone }]),
+      });
+    },
+
+    async listConfirmations(classIds) {
+      if (!Array.isArray(classIds) || classIds.length === 0) return [];
+      const rows = await call(
+        `${CONFIRMATIONS_TABLE}?${SELECT_COLUMNS}&class_id=in.(${classIds.join(',')})&order=created_at.asc`,
+      );
+      return Array.isArray(rows) ? rows : [];
+    },
+
+    async getConfirmation(id) {
+      const rows = await call(
+        `${CONFIRMATIONS_TABLE}?${SELECT_COLUMNS}&id=eq.${encodeURIComponent(id)}`,
+      );
+      return rows?.[0] ?? null;
+    },
+
+    async addConfirmation({ class_id, student_name }) {
+      const rows = await call(CONFIRMATIONS_TABLE, {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([{ class_id, student_name }]),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async removeConfirmation(id) {
+      const rows = await call(`${CONFIRMATIONS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=representation' },
+      });
+      return rows?.[0] ?? null;
+    },
+  };
+}
+
+/* ----------------------------------- file ---------------------------------- */
+
+function createFileBackend() {
+  let dataDir = null;
+  let store = { timeZone: null, confirmations: [] };
+  let writeChain = Promise.resolve();
+
+  async function ensureWritable(dir) {
+    await fs.mkdir(dir, { recursive: true });
+    const probe = path.join(dir, '.write-probe');
+    await fs.writeFile(probe, 'ok');
+    await fs.rm(probe, { force: true });
+  }
+
+  async function resolveDataDir() {
+    const candidates = [
+      process.env.DATA_DIR,
+      path.join(process.cwd(), 'data'),
+      path.join(os.tmpdir(), 'dojo-data'),
+    ].filter(Boolean);
+
+    for (const dir of candidates) {
+      try {
+        await ensureWritable(dir);
+        return dir;
+      } catch (error) {
+        console.warn(`[datos] no se puede escribir en ${dir}: ${error.message}`);
+      }
+    }
+    throw new Error('No hay ninguna carpeta escribible para guardar las confirmaciones.');
+  }
+
+  async function load() {
+    const file = path.join(dataDir, 'store.json');
+    try {
+      const raw = await fs.readFile(file, 'utf8');
+      const parsed = JSON.parse(raw);
+      store = {
+        timeZone: typeof parsed.timeZone === 'string' ? parsed.timeZone : null,
+        confirmations: Array.isArray(parsed.confirmations) ? parsed.confirmations : [],
+      };
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        console.error('[datos] no se pudo leer store.json:', error.message);
+      }
+    }
+  }
+
+  function persist() {
+    const target = path.join(dataDir, 'store.json');
+    const payload = JSON.stringify(store, null, 2);
+    writeChain = writeChain
+      .then(async () => {
+        const tmp = `${target}.${process.pid}.tmp`;
+        await fs.writeFile(tmp, payload, 'utf8');
+        await fs.rename(tmp, target);
+      })
+      .catch((error) => {
+        console.error('[datos] no se pudo guardar:', error.message);
+      });
+    return writeChain;
+  }
+
+  return {
+    mode: 'file',
+
+    async init() {
+      dataDir = await resolveDataDir();
+      await load();
+    },
+
+    describe() {
+      return { mode: 'file', dataDir };
+    },
+
+    async getTimeZone() {
+      return store.timeZone;
+    },
+
+    async setTimeZone(timeZone) {
+      store.timeZone = timeZone;
+      await persist();
+    },
+
+    async listConfirmations(classIds) {
+      const wanted = new Set(classIds ?? []);
+      return store.confirmations
+        .filter((row) => wanted.has(row.class_id))
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    },
+
+    async getConfirmation(id) {
+      return store.confirmations.find((row) => row.id === id) ?? null;
+    },
+
+    async addConfirmation({ class_id, student_name }) {
+      const confirmation = {
+        id: crypto.randomUUID(),
+        class_id,
+        student_name,
+        created_at: new Date().toISOString(),
+      };
+      store.confirmations.push(confirmation);
+      await persist();
+      return confirmation;
+    },
+
+    async removeConfirmation(id) {
+      const index = store.confirmations.findIndex((row) => row.id === id);
+      if (index === -1) return null;
+      const [removed] = store.confirmations.splice(index, 1);
+      await persist();
+      return removed;
+    },
+  };
+}
+
+export function createStorage() {
+  const config = readSupabaseConfig();
+  return config ? createSupabaseBackend(config) : createFileBackend();
+}
