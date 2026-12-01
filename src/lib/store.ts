@@ -1,173 +1,126 @@
-import {
-  isSupabaseConfigured,
-  supabase,
-  type ClassConfirmation,
-  type DojoClass,
-} from '@/lib/supabase';
+import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
 
 /**
  * Capa de datos de la app.
- * - `supabase`: clases y confirmaciones reales (tiempo real incluido).
- * - `demo`: si faltan VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY, se usan las
- *   dos clases del dojo y las confirmaciones se guardan solo en este navegador.
- *   La interfaz muestra un aviso para que nadie confunda los datos.
+ *
+ * Todo pasa por el servidor del dojo (`/api`), así que la lista de confirmados
+ * es la misma en todos los teléfonos: lo que confirma un alumno en su celular
+ * lo ve el sensei en el suyo.
  */
-export const dataMode: 'supabase' | 'demo' = isSupabaseConfigured ? 'supabase' : 'demo';
 
-const DEMO_CONFIRMATIONS_KEY = 'dojo_demo_confirmations_v1';
+interface ApiClass {
+  id: string;
+  title: string;
+  instructor: string;
+  location: string;
+  /** Fecha de la clase en formato YYYY-MM-DD. */
+  date: string;
+  hour: number;
+  max_capacity: number;
+}
 
-function readDemo(): ClassConfirmation[] | null {
+function browserTimeZone(): string | undefined {
   try {
-    const raw = localStorage.getItem(DEMO_CONFIRMATIONS_KEY);
-    return raw ? (JSON.parse(raw) as ClassConfirmation[]) : null;
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
-function writeDemo(rows: ClassConfirmation[]) {
+/** El servidor manda la fecha y la hora; aquí se arma el instante local. */
+function localStartsAt(date: string, hour: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(year, month - 1, day, hour, 0, 0, 0).toISOString();
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
   try {
-    localStorage.setItem(DEMO_CONFIRMATIONS_KEY, JSON.stringify(rows));
+    response = await fetch(path, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    });
   } catch {
-    /* almacenamiento no disponible: la sesión sigue en memoria */
+    throw new Error('No pudimos conectar con el servidor del dojo.');
   }
-}
 
-function demoClasses(): DojoClass[] {
-  const day = new Date();
-  day.setDate(day.getDate() + 1);
-  const at = (hour: number): string => {
-    const d = new Date(day);
-    d.setHours(hour, 0, 0, 0);
-    return d.toISOString();
-  };
-
-  return [
-    {
-      id: 'demo-ninos',
-      title: 'Clase Niños',
-      instructor: 'Sensei Felipe',
-      starts_at: at(19),
-      location: 'Dojo Kemono · Sala principal',
-      max_capacity: 35,
-    },
-    {
-      id: 'demo-juveniles',
-      title: 'Clase Juveniles',
-      instructor: 'Sensei Felipe',
-      starts_at: at(20),
-      location: 'Dojo Kemono · Sala principal',
-      max_capacity: 35,
-    },
-  ];
-}
-
-function demoSeed(classes: DojoClass[]): ClassConfirmation[] {
-  const now = Date.now();
-  const [ninos, juveniles] = classes;
-  const row = (id: string, classId: string, name: string, minutesAgo: number): ClassConfirmation => ({
-    id,
-    class_id: classId,
-    student_name: name,
-    created_at: new Date(now - minutesAgo * 60000).toISOString(),
-  });
-
-  const rows: ClassConfirmation[] = [];
-  if (ninos) {
-    rows.push(row('demo-c1', ninos.id, 'Ana Rivas', 168));
-    rows.push(row('demo-c2', ninos.id, 'Luis Paredes', 104));
-    rows.push(row('demo-c3', ninos.id, 'Marcos Quintero', 51));
+  if (!response.ok) {
+    let message = 'No pudimos completar la operación. Inténtalo de nuevo.';
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (body?.error) message = body.error;
+    } catch {
+      /* respuesta sin cuerpo */
+    }
+    throw new Error(message);
   }
-  if (juveniles) {
-    rows.push(row('demo-c4', juveniles.id, 'Valeria Suárez', 23));
-  }
-  return rows;
-}
 
-function demoConfirmations(): ClassConfirmation[] {
-  const stored = readDemo();
-  if (stored) return stored;
-  const seed = demoSeed(demoClasses());
-  writeDemo(seed);
-  return seed;
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
 }
 
 export async function loadClasses(): Promise<DojoClass[]> {
-  if (dataMode === 'demo') return demoClasses();
+  const tz = browserTimeZone();
+  const query = tz ? `?tz=${encodeURIComponent(tz)}` : '';
+  const data = await request<{ classes: ApiClass[] }>(`/api/classes${query}`, { cache: 'no-store' });
 
-  const { data, error } = await supabase
-    .from('dojo_classes')
-    .select('*')
-    .order('starts_at', { ascending: true });
-  if (error) throw error;
-  return data ?? [];
+  return (data.classes ?? []).map((row) => ({
+    id: row.id,
+    title: row.title,
+    instructor: row.instructor,
+    starts_at: localStartsAt(row.date, row.hour),
+    location: row.location,
+    max_capacity: row.max_capacity,
+  }));
 }
 
 export async function loadConfirmations(): Promise<ClassConfirmation[]> {
-  if (dataMode === 'demo') return demoConfirmations();
-
-  const { data, error } = await supabase
-    .from('class_confirmations')
-    .select('*')
-    .order('created_at', { ascending: true });
-  if (error) throw error;
-  return data ?? [];
+  const tz = browserTimeZone();
+  const query = tz ? `?tz=${encodeURIComponent(tz)}` : '';
+  const data = await request<{ confirmations: ClassConfirmation[] }>(
+    `/api/confirmations${query}`,
+    { cache: 'no-store' },
+  );
+  return data.confirmations ?? [];
 }
 
 export async function addConfirmation(
   classId: string,
   studentName: string,
 ): Promise<ClassConfirmation> {
-  const createdAt = new Date().toISOString();
-
-  if (dataMode === 'demo') {
-    const id =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `demo-${Date.now()}`;
-    const row: ClassConfirmation = {
-      id,
-      class_id: classId,
-      student_name: studentName,
-      created_at: createdAt,
-    };
-    writeDemo([...demoConfirmations(), row]);
-    return row;
-  }
-
-  const { data, error } = await supabase
-    .from('class_confirmations')
-    .insert({ class_id: classId, student_name: studentName })
-    .select()
-    .single();
-  if (error) throw error;
-  return data as ClassConfirmation;
+  const data = await request<{ confirmation: ClassConfirmation }>('/api/confirmations', {
+    method: 'POST',
+    body: JSON.stringify({ class_id: classId, student_name: studentName, tz: browserTimeZone() }),
+  });
+  return data.confirmation;
 }
 
 export async function removeConfirmation(id: string): Promise<void> {
-  if (dataMode === 'demo') {
-    writeDemo(demoConfirmations().filter((row) => row.id !== id));
-    return;
-  }
-
-  const { error } = await supabase.from('class_confirmations').delete().eq('id', id);
-  if (error) throw error;
+  const tz = browserTimeZone();
+  const query = tz ? `?tz=${encodeURIComponent(tz)}` : '';
+  await request<void>(`/api/confirmations/${encodeURIComponent(id)}${query}`, {
+    method: 'DELETE',
+  });
 }
 
-/** Avisa cuando otro alumno confirma o cancela (solo en modo Supabase). */
-export function subscribeConfirmations(onChange: () => void): () => void {
-  if (dataMode === 'demo') return () => {};
+const POLL_INTERVAL_MS = 10000;
 
-  const channel = supabase
-    .channel('dojo-realtime')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'class_confirmations' },
-      () => onChange(),
-    )
-    .subscribe();
+/**
+ * Avisa cuando la lista cambia en otro teléfono.
+ * Se consulta al servidor cada 10 s y también al volver a la app.
+ */
+export function subscribeConfirmations(onChange: () => void): () => void {
+  const timer = window.setInterval(onChange, POLL_INTERVAL_MS);
+  const onFocus = () => {
+    if (document.visibilityState === 'visible') onChange();
+  };
+
+  document.addEventListener('visibilitychange', onFocus);
+  window.addEventListener('focus', onFocus);
 
   return () => {
-    supabase.removeChannel(channel);
+    window.clearInterval(timer);
+    document.removeEventListener('visibilitychange', onFocus);
+    window.removeEventListener('focus', onFocus);
   };
 }
