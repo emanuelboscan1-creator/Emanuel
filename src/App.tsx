@@ -15,7 +15,6 @@ import {
 } from '@/lib/format';
 import {
   addConfirmation,
-  dataMode,
   loadClasses,
   loadConfirmations,
   removeConfirmation,
@@ -211,19 +210,6 @@ export default function App() {
 
       <main className="relative mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         <div className="dojo-grid pointer-events-none absolute inset-0 -z-10 opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent_60%)]" />
-
-        {dataMode === 'demo' && (
-          <div className="rounded-2xl border border-gold-500/40 bg-gold-500/10 px-4 py-3 text-sm text-gold-100">
-            <p className="font-display text-xs font-semibold uppercase tracking-[0.2em] text-gold-300">
-              Modo demostración
-            </p>
-            <p className="mt-1 text-gold-200/80">
-              Faltan las claves de Supabase (<code className="text-gold-300">VITE_SUPABASE_URL</code>{' '}
-              y <code className="text-gold-300">VITE_SUPABASE_ANON_KEY</code>). Las confirmaciones se
-              guardan solo en este navegador.
-            </p>
-          </div>
-        )}
 
         <button
           type="button"
