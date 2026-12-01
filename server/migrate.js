@@ -57,6 +57,9 @@ FOR INSERT TO anon, authenticated WITH CHECK (true);
 DROP POLICY IF EXISTS "Cualquiera puede actualizar los ajustes" ON dojo_settings;
 CREATE POLICY "Cualquiera puede actualizar los ajustes" ON dojo_settings
 FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+
+-- Que la API reconozca las tablas nuevas de inmediato.
+NOTIFY pgrst, 'reload schema';
 `;
 
 function readConnectionString() {

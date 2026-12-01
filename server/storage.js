@@ -283,7 +283,24 @@ export function createStorage() {
           try {
             console.log('[datos] faltan las tablas del dojo en Supabase; creándolas…');
             await ensureSchema();
-            await supabaseBackend.init();
+
+            // La base puede tardar un instante en reconocer las tablas recién creadas.
+            let lastProbeError = null;
+            for (let attempt = 1; attempt <= 6; attempt += 1) {
+              try {
+                await supabaseBackend.init();
+                lastProbeError = null;
+                break;
+              } catch (probeError) {
+                lastProbeError = probeError;
+                console.log(
+                  `[datos] la base aún no reconoce las tablas (intento ${attempt} de 6)…`,
+                );
+                await new Promise((resolve) => setTimeout(resolve, 1500));
+              }
+            }
+            if (lastProbeError) throw lastProbeError;
+
             active = supabaseBackend;
             console.log('[datos] tablas listas: las confirmaciones se guardan en Supabase.');
             return;
