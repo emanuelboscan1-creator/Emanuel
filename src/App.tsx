@@ -3,6 +3,7 @@ import { CircleAlert, Clock, Loader2, Lock, Plus, RefreshCw, Users } from 'lucid
 import ClassCard from '@/components/ClassCard';
 import ConfirmModal from '@/components/ConfirmModal';
 import DojoEmblem from '@/components/DojoEmblem';
+import InstallAppButton from '@/components/InstallAppButton';
 import InstructorPanel from '@/components/InstructorPanel';
 import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
 import {
@@ -193,15 +194,18 @@ export default function App() {
               <p className="mt-1 text-xs text-ink-400">Clases con el Sensei Felipe</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            disabled={loading}
-            className="inline-flex items-center gap-2 rounded-lg border border-gold-500/40 px-3 py-2 text-sm font-medium text-gold-300 transition hover:bg-gold-500/10 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Actualizar</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <InstallAppButton />
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading}
+              className="inline-flex items-center gap-2 rounded-lg border border-gold-500/40 px-3 py-2 text-sm font-medium text-gold-300 transition hover:bg-gold-500/10 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Actualizar</span>
+            </button>
+          </div>
         </div>
       </header>
 
