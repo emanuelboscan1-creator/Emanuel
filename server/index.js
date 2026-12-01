@@ -125,15 +125,19 @@ function timeZoneParts(date, timeZone) {
   };
 }
 
+/** Zonas que usan servidores y navegadores automáticos: no sirven para fijar la del dojo. */
+const UNRELIABLE_ZONES = new Set(['UTC', 'Etc/UTC', 'Etc/GMT', 'Etc/GMT0', 'GMT', 'Etc/Universal']);
+
 function resolveTimeZone(requestTimeZone) {
   if (isValidTimeZone(process.env.DOJO_TIMEZONE)) return process.env.DOJO_TIMEZONE;
   if (isValidTimeZone(store.timeZone)) return store.timeZone;
-  if (isValidTimeZone(requestTimeZone)) {
+  if (isValidTimeZone(requestTimeZone) && !UNRELIABLE_ZONES.has(requestTimeZone)) {
+    // La primera persona que abre la app desde el dojo fija la zona horaria.
     store.timeZone = requestTimeZone;
     void persistStore();
     return requestTimeZone;
   }
-  return DEFAULT_TIME_ZONE;
+  return isValidTimeZone(requestTimeZone) ? requestTimeZone : DEFAULT_TIME_ZONE;
 }
 
 /** Fecha (YYYY-MM-DD) de la clase vigente: hoy, o mañana si ya pasaron las 18:30. */
