@@ -361,8 +361,10 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="animate-fade-up fixed bottom-6 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-xl border border-gold-500/50 bg-ink-950 px-5 py-3 text-center text-sm font-medium text-gold-200 shadow-2xl">
-          {toast}
+        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
+          <div className="animate-fade-up w-full max-w-md break-words rounded-xl border border-gold-500/50 bg-ink-950 px-5 py-3 text-center text-sm font-medium leading-snug text-gold-200 shadow-2xl">
+            {toast}
+          </div>
         </div>
       )}
     </div>
