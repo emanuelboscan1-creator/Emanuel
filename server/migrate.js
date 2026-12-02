@@ -13,8 +13,12 @@ CREATE TABLE IF NOT EXISTS dojo_confirmations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   class_id text NOT NULL,
   student_name text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  owner_token text
 );
+
+-- Teléfono que hizo la confirmación: solo él puede cancelarla.
+ALTER TABLE dojo_confirmations ADD COLUMN IF NOT EXISTS owner_token text;
 
 CREATE UNIQUE INDEX IF NOT EXISTS dojo_confirmations_student_unique
   ON dojo_confirmations (class_id, lower(student_name));
@@ -75,12 +79,13 @@ function readCaCertificate() {
   return raw.includes('\\n') ? raw.replace(/\\n/g, '\n') : raw;
 }
 
-/** ¿El error dice que falta la tabla (y no otra cosa)? */
+/** ¿El error dice que falta la tabla o una columna (y no otra cosa)? */
 export function isMissingTableError(message) {
   const text = String(message || '');
   return (
     text.includes('PGRST205') ||
     text.includes('42P01') ||
+    text.includes('42703') ||
     /could not find the table/i.test(text) ||
     /relation .*does not exist/i.test(text)
   );

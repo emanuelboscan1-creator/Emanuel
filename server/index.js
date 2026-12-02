@@ -141,6 +141,16 @@ function cleanName(value) {
   return String(value ?? '').trim().replace(/\s+/g, ' ');
 }
 
+/** Identificador del teléfono que confirma: solo ese teléfono puede cancelar. */
+function cleanOwnerToken(value) {
+  const token = String(value ?? '').trim();
+  return /^[A-Za-z0-9_-]{8,64}$/.test(token) ? token : null;
+}
+
+function readOwnerToken(request, url) {
+  return cleanOwnerToken(request.headers['x-owner-token'] ?? url.searchParams.get('owner'));
+}
+
 /* ----------------------------------- http ----------------------------------- */
 
 const MIME_TYPES = {
@@ -236,7 +246,13 @@ async function handleApi(request, response, url) {
   if (pathname === '/api/confirmations' && request.method === 'GET') {
     const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
     const classIds = activeClasses(timeZone).map((row) => row.id);
-    const confirmations = await storage.listConfirmations(classIds);
+    const ownerToken = readOwnerToken(request, url);
+    const rows = await storage.listConfirmations(classIds);
+    // El token de cada teléfono nunca sale del servidor: solo se marca cuáles son "mías".
+    const confirmations = rows.map((row) => {
+      const { owner_token: rowOwner, ...rest } = row;
+      return { ...rest, mine: Boolean(ownerToken && rowOwner && rowOwner === ownerToken) };
+    });
     sendJson(response, 200, { confirmations });
     return true;
   }
@@ -254,6 +270,7 @@ async function handleApi(request, response, url) {
     const classes = activeClasses(timeZone);
     const target = classes.find((row) => row.id === body.class_id);
     const studentName = cleanName(body.student_name);
+    const ownerToken = cleanOwnerToken(body.owner_token);
 
     if (!target) {
       sendJson(response, 404, { error: 'Esa clase ya no está disponible.' });
@@ -281,8 +298,10 @@ async function handleApi(request, response, url) {
     const confirmation = await storage.addConfirmation({
       class_id: target.id,
       student_name: studentName,
+      owner_token: ownerToken,
     });
-    sendJson(response, 201, { confirmation });
+    const { owner_token: _ownerToken, ...safeConfirmation } = confirmation ?? {};
+    sendJson(response, 201, { confirmation: { ...safeConfirmation, mine: true } });
     return true;
   }
 
@@ -291,6 +310,21 @@ async function handleApi(request, response, url) {
     const existing = await storage.getConfirmation(id);
     if (!existing) {
       sendJson(response, 404, { error: 'Esa confirmación ya no existe.' });
+      return true;
+    }
+
+    // Solo el teléfono que confirmó puede cancelar. Las confirmaciones viejas
+    // (sin dueño guardado) se aceptan con el nombre exacto de la lista.
+    const ownerToken = readOwnerToken(request, url);
+    const rowOwner = existing.owner_token ?? null;
+    const ownsRow = Boolean(ownerToken && rowOwner && rowOwner === ownerToken);
+    const requestedName = normalizeName(url.searchParams.get('name'));
+    const claimsLegacy =
+      !rowOwner &&
+      requestedName.length >= 3 &&
+      requestedName === normalizeName(existing.student_name);
+    if (!ownsRow && !claimsLegacy) {
+      sendJson(response, 403, { error: 'Solo puedes cancelar tu propia asistencia.' });
       return true;
     }
     const timeZone = await resolveTimeZone(url.searchParams.get('tz'));

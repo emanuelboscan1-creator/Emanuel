@@ -13,13 +13,13 @@ import { ensureSchema, isMissingTableError } from './migrate.js';
  *
  * Interfaz: mode, init(), describe(), getTimeZone(), setTimeZone(tz),
  * listConfirmations(classIds), getConfirmation(id),
- * addConfirmation({ class_id, student_name }), removeConfirmation(id).
+ * addConfirmation({ class_id, student_name, owner_token }), removeConfirmation(id).
  */
 
 const CONFIRMATIONS_TABLE = 'dojo_confirmations';
 const SETTINGS_TABLE = 'dojo_settings';
 const TIMEZONE_KEY = 'timezone';
-const SELECT_COLUMNS = 'select=id,class_id,student_name,created_at';
+const SELECT_COLUMNS = 'select=id,class_id,student_name,created_at,owner_token';
 
 function storageError(message) {
   const error = new Error(message);
@@ -79,8 +79,9 @@ function createSupabaseBackend({ url, key }) {
     mode: 'supabase',
 
     async init() {
-      // Comprobamos que las tablas existan antes de usarlas; si no, se usa el respaldo local.
-      await call(`${CONFIRMATIONS_TABLE}?select=id&limit=1`);
+      // Comprobamos que la tabla y la columna del dueño existan antes de usarlas;
+      // si no, se crean (ver ensureSchema) o se usa el respaldo local.
+      await call(`${CONFIRMATIONS_TABLE}?select=id,owner_token&limit=1`);
       await call(`${SETTINGS_TABLE}?select=key&limit=1`);
     },
 
@@ -122,11 +123,11 @@ function createSupabaseBackend({ url, key }) {
       return rows?.[0] ?? null;
     },
 
-    async addConfirmation({ class_id, student_name }) {
+    async addConfirmation({ class_id, student_name, owner_token }) {
       const rows = await call(CONFIRMATIONS_TABLE, {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
-        body: JSON.stringify([{ class_id, student_name }]),
+        body: JSON.stringify([{ class_id, student_name, owner_token: owner_token ?? null }]),
       });
       return rows?.[0] ?? null;
     },
@@ -236,11 +237,12 @@ function createFileBackend() {
       return store.confirmations.find((row) => row.id === id) ?? null;
     },
 
-    async addConfirmation({ class_id, student_name }) {
+    async addConfirmation({ class_id, student_name, owner_token }) {
       const confirmation = {
         id: crypto.randomUUID(),
         class_id,
         student_name,
+        owner_token: owner_token ?? null,
         created_at: new Date().toISOString(),
       };
       store.confirmations.push(confirmation);
