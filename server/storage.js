@@ -21,6 +21,13 @@ const SETTINGS_TABLE = 'dojo_settings';
 const TIMEZONE_KEY = 'timezone';
 const SELECT_COLUMNS = 'select=id,class_id,student_name,created_at,owner_token';
 
+// Limpieza pedida por el sensei: borra las confirmaciones de prueba del 2 de
+// diciembre y deja la lista en cero. El corte es fijo, así que nunca puede
+// borrar una confirmación hecha después de esa hora, y el marcador evita
+// repetir el borrado en cada arranque.
+const CLEANUP_KEY = 'limpieza_confirmaciones_2026_12_02';
+const CLEANUP_BEFORE = '2026-12-02T15:30:00.000Z';
+
 function storageError(message) {
   const error = new Error(message);
   error.code = 'STORAGE_UNAVAILABLE';
@@ -75,6 +82,26 @@ function createSupabaseBackend({ url, key }) {
     return text ? JSON.parse(text) : null;
   }
 
+  async function runOneTimeCleanup() {
+    try {
+      const marker = await call(`${SETTINGS_TABLE}?select=key&key=eq.${CLEANUP_KEY}`);
+      if (Array.isArray(marker) && marker.length > 0) return;
+
+      await call(
+        `${CONFIRMATIONS_TABLE}?created_at=lt.${encodeURIComponent(CLEANUP_BEFORE)}`,
+        { method: 'DELETE', headers: { Prefer: 'return=minimal' } },
+      );
+      await call(`${SETTINGS_TABLE}?on_conflict=key`, {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{ key: CLEANUP_KEY, value: new Date().toISOString() }]),
+      });
+      console.log('[datos] limpieza del 2 de diciembre: lista de confirmaciones vaciada.');
+    } catch (error) {
+      console.warn('[datos] no se pudo completar la limpieza:', error.message);
+    }
+  }
+
   return {
     mode: 'supabase',
 
@@ -83,6 +110,7 @@ function createSupabaseBackend({ url, key }) {
       // si no, se crean (ver ensureSchema) o se usa el respaldo local.
       await call(`${CONFIRMATIONS_TABLE}?select=id,owner_token&limit=1`);
       await call(`${SETTINGS_TABLE}?select=key&limit=1`);
+      await runOneTimeCleanup();
     },
 
     describe() {
