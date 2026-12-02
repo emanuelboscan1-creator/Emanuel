@@ -243,7 +243,7 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-gold-500/30 bg-ink-900/50 px-4 py-3 text-sm text-ink-200">
             <Users className="h-4 w-4 text-gold-400" />
             <span>
-              Hola, <strong className="font-semibold text-gold-200">{myName}</strong>. Elige tu clase
+              Ossu, <strong className="font-semibold text-gold-200">{myName}</strong>. Elige tu clase
               por horario y confirma tu lugar.
             </span>
             <span className="rounded-full bg-gold-500/15 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-gold-300">
