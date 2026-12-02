@@ -17,6 +17,9 @@ import assert from 'node:assert/strict';
 import { isMissingTableError } from '../server/migrate.js';
 
 const TZ = 'America/Caracas';
+// Dos teléfonos distintos: cada uno solo puede cancelar lo suyo.
+const PHONE_A = 'phone-a-123456';
+const PHONE_B = 'phone-b-654321';
 
 // La prueba nunca debe tocar una base real.
 const NO_CREDENTIALS = {
@@ -115,20 +118,48 @@ async function checkFileStorage() {
     assert.equal(juveniles.hour, 20, 'la clase de juveniles es a las 20:00');
     assert.equal(ninos.max_capacity, 35, 'el cupo es de 35 alumnos');
 
-    // 2. Confirmar desde un teléfono
+    // 2. Confirmar desde un teléfono (con su identificador de dispositivo)
     const created = await api(base, '/api/confirmations', {
       method: 'POST',
-      body: JSON.stringify({ class_id: ninos.id, student_name: 'Ana Pérez', tz: TZ }),
+      body: JSON.stringify({
+        class_id: ninos.id,
+        student_name: 'Ana Pérez',
+        owner_token: PHONE_A,
+        tz: TZ,
+      }),
     });
     assert.equal(created.status, 201, 'confirmar debe responder 201');
     assert.ok(created.body.confirmation.id, 'la confirmación debe tener id');
     assert.ok(created.body.confirmation.created_at, 'la confirmación debe guardar la hora');
+    assert.equal(created.body.confirmation.mine, true, 'quien confirma ve la suya como propia');
+    assert.equal(
+      created.body.confirmation.owner_token,
+      undefined,
+      'el token del dispositivo nunca debe salir del servidor',
+    );
 
-    // 3. Otro teléfono ve la misma lista
-    const listed = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`);
+    // 3. Otro teléfono ve la misma lista, pero no la marca como suya
+    const listed = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`, {
+      headers: { 'x-owner-token': PHONE_A },
+    });
     assert.equal(listed.status, 200, 'GET /api/confirmations debe responder 200');
     assert.equal(listed.body.confirmations.length, 1, 'la lista compartida debe tener 1 alumno');
     assert.equal(listed.body.confirmations[0].student_name, 'Ana Pérez');
+    assert.equal(listed.body.confirmations[0].mine, true, 'el dueño ve su confirmación como suya');
+    assert.equal(
+      listed.body.confirmations[0].owner_token,
+      undefined,
+      'la lista no debe exponer el token del dispositivo',
+    );
+
+    const otherPhone = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`, {
+      headers: { 'x-owner-token': PHONE_B },
+    });
+    assert.equal(
+      otherPhone.body.confirmations[0].mine,
+      false,
+      'otro teléfono no debe ver la confirmación como suya',
+    );
 
     // 4. No se puede confirmar dos veces el mismo nombre
     const duplicate = await api(base, '/api/confirmations', {
@@ -151,16 +182,48 @@ async function checkFileStorage() {
     });
     assert.equal(unknownClass.status, 404, 'una clase vieja debe responder 404');
 
-    // 7. Cancelar la confirmación
-    const removed = await api(
-      base,
-      `/api/confirmations/${created.body.confirmation.id}?tz=${encodeURIComponent(TZ)}`,
-      { method: 'DELETE' },
-    );
-    assert.equal(removed.status, 204, 'cancelar debe responder 204');
+    // 7. Nadie puede cancelar la confirmación de otro teléfono
+    const confirmationId = created.body.confirmation.id;
+    const deletePath = `/api/confirmations/${confirmationId}?tz=${encodeURIComponent(TZ)}`;
+
+    const byOtherPhone = await api(base, `${deletePath}&name=Ana%20P%C3%A9rez`, {
+      method: 'DELETE',
+      headers: { 'x-owner-token': PHONE_B },
+    });
+    assert.equal(byOtherPhone.status, 403, 'otro teléfono no puede cancelar lo ajeno');
+    assert.match(byOtherPhone.body.error ?? '', /tu propia asistencia/i);
+
+    const withoutToken = await api(base, deletePath, { method: 'DELETE' });
+    assert.equal(withoutToken.status, 403, 'sin identificador de teléfono no se cancela');
+
+    const stillThere = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`, {
+      headers: { 'x-owner-token': PHONE_A },
+    });
+    assert.equal(stillThere.body.confirmations.length, 1, 'la confirmación ajena sigue en la lista');
+
+    // 8. El dueño sí cancela la suya
+    const removed = await api(base, deletePath, {
+      method: 'DELETE',
+      headers: { 'x-owner-token': PHONE_A },
+    });
+    assert.equal(removed.status, 204, 'cancelar la propia debe responder 204');
 
     const afterDelete = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`);
     assert.equal(afterDelete.body.confirmations.length, 0, 'la lista debe quedar vacía');
+
+    // 9. Confirmaciones antiguas (sin dueño guardado): se aceptan con el nombre exacto
+    const legacy = await api(base, '/api/confirmations', {
+      method: 'POST',
+      body: JSON.stringify({ class_id: ninos.id, student_name: 'Luis Gómez', tz: TZ }),
+    });
+    assert.equal(legacy.status, 201, 'la confirmación de prueba debe crearse');
+    const legacyPath = `/api/confirmations/${legacy.body.confirmation.id}?tz=${encodeURIComponent(TZ)}`;
+    const wrongName = await api(base, `${legacyPath}&name=Otra%20Persona`, { method: 'DELETE' });
+    assert.equal(wrongName.status, 403, 'un nombre distinto no puede cancelar');
+    const legacyRemoved = await api(base, `${legacyPath}&name=Luis%20G%C3%B3mez`, {
+      method: 'DELETE',
+    });
+    assert.equal(legacyRemoved.status, 204, 'el nombre exacto sí puede cancelar la suya');
 
     const missing = await api(base, '/api/confirmations/no-existe', { method: 'DELETE' });
     assert.equal(missing.status, 404, 'cancelar algo inexistente debe responder 404');
