@@ -90,20 +90,73 @@ async function resolveTimeZone(requestTimeZone) {
   return isValidTimeZone(requestTimeZone) ? requestTimeZone : DEFAULT_TIME_ZONE;
 }
 
-/** Fecha (YYYY-MM-DD) de la clase vigente: hoy, o mañana si ya pasaron las 18:30. */
+/* ------------------------------- días de clase ------------------------------ */
+
+/**
+ * Días de la semana en los que hay clase (0 = domingo … 6 = sábado).
+ * En el dojo no hay clase los martes ni los jueves.
+ * Se puede ajustar sin tocar el código con la variable DOJO_CLASS_DAYS="1,3,5".
+ */
+const DEFAULT_CLASS_WEEKDAYS = [1, 3, 5]; // lunes, miércoles y viernes
+
+function readClassWeekdays() {
+  const raw = String(process.env.DOJO_CLASS_DAYS ?? '').trim();
+  if (!raw) return DEFAULT_CLASS_WEEKDAYS;
+
+  const days = [
+    ...new Set(
+      raw
+        .split(',')
+        .map((value) => Number(value.trim()))
+        .filter((value) => Number.isInteger(value) && value >= 0 && value <= 6),
+    ),
+  ].sort((a, b) => a - b);
+
+  return days.length > 0 ? days : DEFAULT_CLASS_WEEKDAYS;
+}
+
+const CLASS_WEEKDAYS = readClassWeekdays();
+
+function weekdayOf(year, month, day) {
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+function isClassDay(year, month, day) {
+  return CLASS_WEEKDAYS.includes(weekdayOf(year, month, day));
+}
+
+/** Primer día de clase a partir de la fecha indicada (incluida). */
+function nextClassDay(year, month, day) {
+  const cursor = new Date(Date.UTC(year, month - 1, day));
+  for (let step = 0; step < 14; step += 1) {
+    if (CLASS_WEEKDAYS.includes(cursor.getUTCDay())) {
+      return {
+        year: cursor.getUTCFullYear(),
+        month: cursor.getUTCMonth() + 1,
+        day: cursor.getUTCDate(),
+      };
+    }
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return { year, month, day };
+}
+
+/**
+ * Fecha (YYYY-MM-DD) de la clase vigente: la de hoy si hoy hay clase y todavía
+ * se puede confirmar; si no, la del próximo día de clase. Los días sin clase
+ * (martes y jueves) se saltan, así que nunca se ofrece una clase inexistente.
+ */
 function activeClassDate(timeZone) {
   const now = timeZoneParts(new Date(), timeZone);
   const beforeCutoff =
     now.hour < CUTOFF.hour || (now.hour === CUTOFF.hour && now.minute < CUTOFF.minute);
 
-  let { year, month, day } = now;
-  if (!beforeCutoff) {
-    const next = new Date(Date.UTC(year, month - 1, day + 1));
-    year = next.getUTCFullYear();
-    month = next.getUTCMonth() + 1;
-    day = next.getUTCDate();
+  if (isClassDay(now.year, now.month, now.day) && beforeCutoff) {
+    return `${now.year}-${pad(now.month)}-${pad(now.day)}`;
   }
-  return `${year}-${pad(month)}-${pad(day)}`;
+
+  const next = nextClassDay(now.year, now.month, now.day + 1);
+  return `${next.year}-${pad(next.month)}-${pad(next.day)}`;
 }
 
 function activeClasses(timeZone) {
@@ -239,7 +292,11 @@ async function handleApi(request, response, url) {
 
   if (pathname === '/api/classes' && request.method === 'GET') {
     const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
-    sendJson(response, 200, { time_zone: timeZone, classes: activeClasses(timeZone) });
+    sendJson(response, 200, {
+      time_zone: timeZone,
+      class_weekdays: CLASS_WEEKDAYS,
+      classes: activeClasses(timeZone),
+    });
     return true;
   }
 
