@@ -29,4 +29,6 @@ export interface ClassConfirmation {
   class_id: string;
   student_name: string;
   created_at: string;
+  /** El servidor lo marca cuando la confirmación se hizo desde este dispositivo. */
+  mine?: boolean;
 }

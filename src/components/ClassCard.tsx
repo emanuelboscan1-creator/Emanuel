@@ -32,11 +32,16 @@ export default function ClassCard({
   const title = classDisplayName(dojoClass);
   const taken = confirmations.length;
   const full = taken >= dojoClass.max_capacity;
-  const myConfirmation = myName
-    ? confirmations.find(
-        (c) => c.student_name.trim().toLowerCase() === myName.trim().toLowerCase(),
-      )
-    : undefined;
+  // `mine` lo marca el servidor para las confirmaciones hechas en este teléfono.
+  // El nombre queda como respaldo para las confirmaciones anteriores al cambio.
+  const byOwner = confirmations.find((c) => c.mine);
+  const myConfirmation =
+    byOwner ??
+    (myName
+      ? confirmations.find(
+          (c) => c.student_name.trim().toLowerCase() === myName.trim().toLowerCase(),
+        )
+      : undefined);
   const spotsLeft = Math.max(dojoClass.max_capacity - taken, 0);
   const pct = Math.min(100, Math.round((taken / Math.max(dojoClass.max_capacity, 1)) * 100));
 

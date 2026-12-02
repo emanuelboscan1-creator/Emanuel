@@ -167,11 +167,15 @@ export default function App() {
 
     setCardBusy(true);
     try {
-      await removeConfirmation(confirmation.id);
+      await removeConfirmation(confirmation.id, myName);
       setConfirmations(await loadConfirmations());
       setToast('Se canceló tu asistencia.');
-    } catch {
-      setToast('No pudimos cancelar tu asistencia. Inténtalo de nuevo.');
+    } catch (error) {
+      setToast(
+        error instanceof Error && error.message
+          ? error.message
+          : 'No pudimos cancelar tu asistencia. Inténtalo de nuevo.',
+      );
     } finally {
       setCardBusy(false);
     }

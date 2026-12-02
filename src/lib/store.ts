@@ -1,4 +1,5 @@
 import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
+import { getOwnerToken } from '@/lib/device';
 
 /**
  * Capa de datos de la app.
@@ -38,7 +39,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(path, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+      headers: {
+        'Content-Type': 'application/json',
+        // Con este token el servidor sabe qué confirmaciones son de este teléfono.
+        'x-owner-token': getOwnerToken(),
+        ...(init?.headers ?? {}),
+      },
     });
   } catch {
     throw new Error('No pudimos conectar con el servidor del dojo.');
@@ -90,14 +96,29 @@ export async function addConfirmation(
 ): Promise<ClassConfirmation> {
   const data = await request<{ confirmation: ClassConfirmation }>('/api/confirmations', {
     method: 'POST',
-    body: JSON.stringify({ class_id: classId, student_name: studentName, tz: browserTimeZone() }),
+    body: JSON.stringify({
+      class_id: classId,
+      student_name: studentName,
+      owner_token: getOwnerToken(),
+      tz: browserTimeZone(),
+    }),
   });
   return data.confirmation;
 }
 
-export async function removeConfirmation(id: string): Promise<void> {
+/**
+ * Cancela una confirmación. El servidor solo la borra si es de este teléfono
+ * (o si es una confirmación antigua y el nombre coincide).
+ */
+export async function removeConfirmation(
+  id: string,
+  studentName?: string | null,
+): Promise<void> {
+  const params = new URLSearchParams();
   const tz = browserTimeZone();
-  const query = tz ? `?tz=${encodeURIComponent(tz)}` : '';
+  if (tz) params.set('tz', tz);
+  if (studentName) params.set('name', studentName);
+  const query = params.toString() ? `?${params.toString()}` : '';
   await request<void>(`/api/confirmations/${encodeURIComponent(id)}${query}`, {
     method: 'DELETE',
   });

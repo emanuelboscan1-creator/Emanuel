@@ -32,7 +32,10 @@ export default function InstructorPanel({
           <h2 className="font-display text-xl font-semibold uppercase tracking-[0.12em] text-gold-300">
             Lista del sensei
           </h2>
-          <p className="text-sm text-ink-400">Alumnos confirmados, con la hora de su confirmación</p>
+          <p className="text-sm text-ink-400">
+            Alumnos confirmados, con la hora de su confirmación. Cada alumno solo puede cancelar la
+            suya.
+          </p>
         </div>
       </div>
 
@@ -93,14 +96,16 @@ export default function InstructorPanel({
                         {formatConfirmationTime(c.created_at)}
                       </span>
                       <span className="shrink-0 text-[10px] tabular-nums text-ink-600">#{i + 1}</span>
-                      <button
-                        type="button"
-                        onClick={() => onRemove(c)}
-                        title="Quitar de la lista"
-                        className="shrink-0 rounded p-1 text-ink-600 transition hover:bg-vermilion-600/15 hover:text-vermilion-400"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
+                      {c.mine && (
+                        <button
+                          type="button"
+                          onClick={() => onRemove(c)}
+                          title="Cancelar mi asistencia"
+                          className="shrink-0 rounded p-1 text-ink-600 transition hover:bg-vermilion-600/15 hover:text-vermilion-400"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
