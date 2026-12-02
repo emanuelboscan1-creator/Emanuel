@@ -302,6 +302,50 @@ async function checkMissingTables() {
   }
 }
 
+/* -------------------- Escenario 4: solo hay clase algunos días -------------- */
+
+function weekdayOfDate(date) {
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+async function checkClassDays() {
+  // Por defecto el dojo tiene clase lunes, miércoles y viernes:
+  // en martes y jueves no debe ofrecerse ninguna clase.
+  const server = await startServer(4595, { DOJO_CLASS_DAYS: '' });
+  try {
+    const classes = await api(server.base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(classes.status, 200, 'GET /api/classes debe responder 200');
+    assert.deepEqual(
+      classes.body.class_weekdays,
+      [1, 3, 5],
+      'los días de clase son lunes, miércoles y viernes',
+    );
+    assert.equal(classes.body.classes.length, 2, 'deben seguir siendo dos clases');
+    for (const row of classes.body.classes) {
+      assert.ok(
+        [1, 3, 5].includes(weekdayOfDate(row.date)),
+        `la clase ${row.id} no puede caer en martes ni jueves`,
+      );
+    }
+  } finally {
+    await server.stop();
+  }
+
+  // Si el dojo solo da clase los lunes, la app ofrece el próximo lunes.
+  const onlyMonday = await startServer(4594, { DOJO_CLASS_DAYS: '1' });
+  try {
+    const classes = await api(onlyMonday.base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
+    assert.deepEqual(classes.body.class_weekdays, [1], 'DOJO_CLASS_DAYS fija los días de clase');
+    assert.equal(classes.body.classes.length, 2, 'deben seguir siendo dos clases');
+    for (const row of classes.body.classes) {
+      assert.equal(weekdayOfDate(row.date), 1, `la clase ${row.id} debe ser un lunes`);
+    }
+  } finally {
+    await onlyMonday.stop();
+  }
+}
+
 try {
   // Detección del aviso de tabla inexistente frente a un error de conexión.
   assert.equal(
@@ -320,6 +364,8 @@ try {
   console.log('Escenario 2 (base caída): respaldo activo y avisado en /api/health.');
   await checkMissingTables();
   console.log('Escenario 3 (sin tablas): la app avisa y sigue funcionando.');
+  await checkClassDays();
+  console.log('Escenario 4 (días de clase): sin martes ni jueves; se ofrece el próximo día con clase.');
   console.log('API del dojo: todas las comprobaciones pasaron.');
 } catch (error) {
   console.error('FALLO en la prueba de la API:', error.message);
