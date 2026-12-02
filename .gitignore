@@ -21,3 +21,6 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# Almacén local de respaldo del servidor (solo pruebas locales)
+data/
