@@ -1,4 +1,10 @@
-import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
+import type {
+  ClassConfirmation,
+  DojoClass,
+  DojoEvent,
+  EventKind,
+  EventSignup,
+} from '@/lib/supabase';
 import { getOwnerToken } from '@/lib/device';
 
 /**
@@ -124,13 +130,116 @@ export async function removeConfirmation(
   });
 }
 
+/* --------------------------------- eventos --------------------------------- */
+
+interface ApiEvent {
+  id: string;
+  kind: EventKind;
+  kind_label: string;
+  title: string;
+  /** Fecha del evento en formato YYYY-MM-DD. */
+  date: string;
+  hour: number;
+  minute: number;
+  info: string;
+  created_at: string;
+  signup_count: number;
+  past: boolean;
+}
+
+/** Datos que llena el sensei al publicar un evento. */
+export interface EventInput {
+  kind: EventKind;
+  title: string;
+  /** Fecha en formato YYYY-MM-DD. */
+  date: string;
+  hour: number;
+  minute: number;
+  info: string;
+}
+
+/** El servidor manda la fecha y la hora; aquí se arma el instante local. */
+function localEventStart(date: string, hour: number, minute: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(year, month - 1, day, hour, minute, 0, 0).toISOString();
+}
+
+function mapEvent(row: ApiEvent): DojoEvent {
+  return { ...row, starts_at: localEventStart(row.date, row.hour, row.minute) };
+}
+
+export async function loadEvents(): Promise<{ events: DojoEvent[]; signups: EventSignup[] }> {
+  const tz = browserTimeZone();
+  const query = tz ? `?tz=${encodeURIComponent(tz)}` : '';
+  const data = await request<{ events: ApiEvent[]; signups: EventSignup[] }>(`/api/events${query}`, {
+    cache: 'no-store',
+  });
+  return { events: (data.events ?? []).map(mapEvent), signups: data.signups ?? [] };
+}
+
+/** Publica un evento. El servidor exige el código del sensei. */
+export async function createEvent(input: EventInput, teacherPin: string): Promise<DojoEvent> {
+  const data = await request<{ event: ApiEvent }>('/api/events', {
+    method: 'POST',
+    headers: { 'x-teacher-pin': teacherPin },
+    body: JSON.stringify({ ...input, pin: teacherPin, tz: browserTimeZone() }),
+  });
+  return mapEvent(data.event);
+}
+
+export async function removeEvent(id: string, teacherPin: string): Promise<void> {
+  await request<void>(`/api/events/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { 'x-teacher-pin': teacherPin },
+  });
+}
+
+/**
+ * Postula al alumno en un evento. Cupos libres: el servidor no limita cuántos
+ * participan, solo evita que el mismo nombre quede dos veces.
+ */
+export async function addEventSignup(
+  eventId: string,
+  studentName: string,
+): Promise<EventSignup> {
+  const data = await request<{ signup: EventSignup }>(
+    `/api/events/${encodeURIComponent(eventId)}/signups`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        student_name: studentName,
+        owner_token: getOwnerToken(),
+        tz: browserTimeZone(),
+      }),
+    },
+  );
+  return data.signup;
+}
+
+/** Quita una postulación. El servidor solo la borra si es de este teléfono. */
+export async function removeEventSignup(
+  eventId: string,
+  signupId: string,
+  studentName?: string | null,
+): Promise<void> {
+  const params = new URLSearchParams();
+  const tz = browserTimeZone();
+  if (tz) params.set('tz', tz);
+  if (studentName) params.set('name', studentName);
+  const query = params.toString() ? `?${params.toString()}` : '';
+  await request<void>(
+    `/api/events/${encodeURIComponent(eventId)}/signups/${encodeURIComponent(signupId)}${query}`,
+    { method: 'DELETE' },
+  );
+}
+
 const POLL_INTERVAL_MS = 10000;
 
 /**
- * Avisa cuando la lista cambia en otro teléfono.
+ * Avisa cuando cambian los datos en otro teléfono (confirmaciones o eventos).
  * Se consulta al servidor cada 10 s y también al volver a la app.
  */
-export function subscribeConfirmations(onChange: () => void): () => void {
+export function subscribeUpdates(onChange: () => void): () => void {
   const timer = window.setInterval(onChange, POLL_INTERVAL_MS);
   const onFocus = () => {
     if (document.visibilityState === 'visible') onChange();
