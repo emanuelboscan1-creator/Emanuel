@@ -62,6 +62,67 @@ DROP POLICY IF EXISTS "Cualquiera puede actualizar los ajustes" ON dojo_settings
 CREATE POLICY "Cualquiera puede actualizar los ajustes" ON dojo_settings
 FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
 
+-- Eventos del dojo: torneos, exámenes de grado y convivencias.
+CREATE TABLE IF NOT EXISTS dojo_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  kind text NOT NULL DEFAULT 'torneo',
+  title text NOT NULL,
+  event_date date NOT NULL,
+  start_hour integer NOT NULL DEFAULT 19,
+  start_minute integer NOT NULL DEFAULT 0,
+  info text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Postulaciones a cada evento. Cupos libres: no hay límite de participantes,
+-- solo se evita que el mismo nombre quede dos veces en el mismo evento.
+CREATE TABLE IF NOT EXISTS dojo_event_signups (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_id uuid NOT NULL REFERENCES dojo_events(id) ON DELETE CASCADE,
+  student_name text NOT NULL,
+  owner_token text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS dojo_event_signups_student_unique
+  ON dojo_event_signups (event_id, lower(student_name));
+
+CREATE INDEX IF NOT EXISTS dojo_event_signups_event_idx
+  ON dojo_event_signups (event_id);
+
+CREATE INDEX IF NOT EXISTS dojo_events_date_idx
+  ON dojo_events (event_date);
+
+ALTER TABLE dojo_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dojo_event_signups ENABLE ROW LEVEL SECURITY;
+
+GRANT SELECT, INSERT, DELETE ON dojo_events TO anon, authenticated;
+GRANT SELECT, INSERT, DELETE ON dojo_event_signups TO anon, authenticated;
+
+DROP POLICY IF EXISTS "Cualquiera puede ver los eventos" ON dojo_events;
+CREATE POLICY "Cualquiera puede ver los eventos" ON dojo_events
+FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "El sensei publica eventos" ON dojo_events;
+CREATE POLICY "El sensei publica eventos" ON dojo_events
+FOR INSERT TO anon, authenticated WITH CHECK (true);
+
+DROP POLICY IF EXISTS "El sensei borra eventos" ON dojo_events;
+CREATE POLICY "El sensei borra eventos" ON dojo_events
+FOR DELETE TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Cualquiera puede ver las postulaciones" ON dojo_event_signups;
+CREATE POLICY "Cualquiera puede ver las postulaciones" ON dojo_event_signups
+FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Cualquiera puede postularse" ON dojo_event_signups;
+CREATE POLICY "Cualquiera puede postularse" ON dojo_event_signups
+FOR INSERT TO anon, authenticated WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Cualquiera puede quitar una postulacion" ON dojo_event_signups;
+CREATE POLICY "Cualquiera puede quitar una postulacion" ON dojo_event_signups
+FOR DELETE TO anon, authenticated USING (true);
+
 -- Que la API reconozca las tablas nuevas de inmediato.
 NOTIFY pgrst, 'reload schema';
 `;

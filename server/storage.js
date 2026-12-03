@@ -13,13 +13,20 @@ import { ensureSchema, isMissingTableError } from './migrate.js';
  *
  * Interfaz: mode, init(), describe(), getTimeZone(), setTimeZone(tz),
  * listConfirmations(classIds), getConfirmation(id),
- * addConfirmation({ class_id, student_name, owner_token }), removeConfirmation(id).
+ * addConfirmation({ class_id, student_name, owner_token }), removeConfirmation(id),
+ * listEvents(), getEvent(id), addEvent({...}), removeEvent(id),
+ * listEventSignups(eventIds), getEventSignup(id),
+ * addEventSignup({ event_id, student_name, owner_token }), removeEventSignup(id).
  */
 
 const CONFIRMATIONS_TABLE = 'dojo_confirmations';
 const SETTINGS_TABLE = 'dojo_settings';
+const EVENTS_TABLE = 'dojo_events';
+const SIGNUPS_TABLE = 'dojo_event_signups';
 const TIMEZONE_KEY = 'timezone';
 const SELECT_COLUMNS = 'select=id,class_id,student_name,created_at,owner_token';
+const EVENT_COLUMNS = 'select=id,kind,title,event_date,start_hour,start_minute,info,created_at';
+const SIGNUP_COLUMNS = 'select=id,event_id,student_name,created_at,owner_token';
 
 // Limpieza pedida por el sensei: borra las confirmaciones de prueba del 2 de
 // diciembre y deja la lista en cero. El corte es fijo, así que nunca puede
@@ -110,6 +117,9 @@ function createSupabaseBackend({ url, key }) {
       // si no, se crean (ver ensureSchema) o se usa el respaldo local.
       await call(`${CONFIRMATIONS_TABLE}?select=id,owner_token&limit=1`);
       await call(`${SETTINGS_TABLE}?select=key&limit=1`);
+      // Los eventos también: si faltan, ensureSchema los crea al arrancar.
+      await call(`${EVENTS_TABLE}?select=id&limit=1`);
+      await call(`${SIGNUPS_TABLE}?select=id&limit=1`);
       await runOneTimeCleanup();
     },
 
@@ -167,6 +177,65 @@ function createSupabaseBackend({ url, key }) {
       });
       return rows?.[0] ?? null;
     },
+
+    async listEvents() {
+      const rows = await call(
+        `${EVENTS_TABLE}?${EVENT_COLUMNS}&order=event_date.asc,start_hour.asc,start_minute.asc`,
+      );
+      return Array.isArray(rows) ? rows : [];
+    },
+
+    async getEvent(id) {
+      const rows = await call(`${EVENTS_TABLE}?${EVENT_COLUMNS}&id=eq.${encodeURIComponent(id)}`);
+      return rows?.[0] ?? null;
+    },
+
+    async addEvent({ kind, title, event_date, start_hour, start_minute, info }) {
+      const rows = await call(EVENTS_TABLE, {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([{ kind, title, event_date, start_hour, start_minute, info }]),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async removeEvent(id) {
+      const rows = await call(`${EVENTS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=representation' },
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async listEventSignups(eventIds) {
+      if (!Array.isArray(eventIds) || eventIds.length === 0) return [];
+      const rows = await call(
+        `${SIGNUPS_TABLE}?${SIGNUP_COLUMNS}&event_id=in.(${eventIds.join(',')})&order=created_at.asc`,
+      );
+      return Array.isArray(rows) ? rows : [];
+    },
+
+    async getEventSignup(id) {
+      const rows = await call(`${SIGNUPS_TABLE}?${SIGNUP_COLUMNS}&id=eq.${encodeURIComponent(id)}`);
+      return rows?.[0] ?? null;
+    },
+
+    async addEventSignup({ event_id, student_name, owner_token }) {
+      const rows = await call(SIGNUPS_TABLE, {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([{ event_id, student_name, owner_token: owner_token ?? null }]),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async removeEventSignup(id) {
+      const rows = await call(`${SIGNUPS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=representation' },
+      });
+      return rows?.[0] ?? null;
+    },
   };
 }
 
@@ -174,7 +243,7 @@ function createSupabaseBackend({ url, key }) {
 
 function createFileBackend() {
   let dataDir = null;
-  let store = { timeZone: null, confirmations: [] };
+  let store = { timeZone: null, confirmations: [], events: [], eventSignups: [] };
   let writeChain = Promise.resolve();
 
   async function ensureWritable(dir) {
@@ -210,6 +279,8 @@ function createFileBackend() {
       store = {
         timeZone: typeof parsed.timeZone === 'string' ? parsed.timeZone : null,
         confirmations: Array.isArray(parsed.confirmations) ? parsed.confirmations : [],
+        events: Array.isArray(parsed.events) ? parsed.events : [],
+        eventSignups: Array.isArray(parsed.eventSignups) ? parsed.eventSignups : [],
       };
     } catch (error) {
       if (error.code !== 'ENOENT') {
@@ -282,6 +353,75 @@ function createFileBackend() {
       const index = store.confirmations.findIndex((row) => row.id === id);
       if (index === -1) return null;
       const [removed] = store.confirmations.splice(index, 1);
+      await persist();
+      return removed;
+    },
+
+    async listEvents() {
+      return [...store.events].sort((a, b) =>
+        `${a.event_date} ${pad2(a.start_hour)}:${pad2(a.start_minute)}`.localeCompare(
+          `${b.event_date} ${pad2(b.start_hour)}:${pad2(b.start_minute)}`,
+        ),
+      );
+    },
+
+    async getEvent(id) {
+      return store.events.find((row) => row.id === id) ?? null;
+    },
+
+    async addEvent({ kind, title, event_date, start_hour, start_minute, info }) {
+      const event = {
+        id: crypto.randomUUID(),
+        kind,
+        title,
+        event_date,
+        start_hour,
+        start_minute,
+        info,
+        created_at: new Date().toISOString(),
+      };
+      store.events.push(event);
+      await persist();
+      return event;
+    },
+
+    async removeEvent(id) {
+      const index = store.events.findIndex((row) => row.id === id);
+      if (index === -1) return null;
+      const [removed] = store.events.splice(index, 1);
+      store.eventSignups = store.eventSignups.filter((row) => row.event_id !== id);
+      await persist();
+      return removed;
+    },
+
+    async listEventSignups(eventIds) {
+      const wanted = new Set(eventIds ?? []);
+      return store.eventSignups
+        .filter((row) => wanted.has(row.event_id))
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    },
+
+    async getEventSignup(id) {
+      return store.eventSignups.find((row) => row.id === id) ?? null;
+    },
+
+    async addEventSignup({ event_id, student_name, owner_token }) {
+      const signup = {
+        id: crypto.randomUUID(),
+        event_id,
+        student_name,
+        owner_token: owner_token ?? null,
+        created_at: new Date().toISOString(),
+      };
+      store.eventSignups.push(signup);
+      await persist();
+      return signup;
+    },
+
+    async removeEventSignup(id) {
+      const index = store.eventSignups.findIndex((row) => row.id === id);
+      if (index === -1) return null;
+      const [removed] = store.eventSignups.splice(index, 1);
       await persist();
       return removed;
     },
@@ -364,5 +504,13 @@ export function createStorage() {
     getConfirmation: (id) => active.getConfirmation(id),
     addConfirmation: (row) => active.addConfirmation(row),
     removeConfirmation: (id) => active.removeConfirmation(id),
+    listEvents: () => active.listEvents(),
+    getEvent: (id) => active.getEvent(id),
+    addEvent: (row) => active.addEvent(row),
+    removeEvent: (id) => active.removeEvent(id),
+    listEventSignups: (eventIds) => active.listEventSignups(eventIds),
+    getEventSignup: (id) => active.getEventSignup(id),
+    addEventSignup: (row) => active.addEventSignup(row),
+    removeEventSignup: (id) => active.removeEventSignup(id),
   };
 }
