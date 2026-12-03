@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CalendarPlus, X } from 'lucide-react';
+import { CalendarPlus, ImagePlus, Loader2, Trash2, X } from 'lucide-react';
 import type { EventInput } from '@/lib/store';
 import type { EventKind } from '@/lib/supabase';
 import { EVENT_KINDS } from '@/lib/format';
@@ -21,6 +21,40 @@ function defaultDate(): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
+/** Lado máximo y calidad de la foto: liviana para que cargue rápido en el celular. */
+const PHOTO_MAX_SIDE = 1200;
+const PHOTO_QUALITY = 0.72;
+
+/**
+ * Toma la foto elegida en el teléfono y la reduce antes de subirla,
+ * para que el evento no pese varios megas ni llene la base de datos.
+ */
+function compressImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No pudimos leer la imagen.'));
+    reader.onload = () => {
+      const picture = new Image();
+      picture.onerror = () => reject(new Error('Esa imagen no se pudo abrir.'));
+      picture.onload = () => {
+        const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(picture.width, picture.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(picture.width * scale));
+        canvas.height = Math.max(1, Math.round(picture.height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) {
+          reject(new Error('No pudimos procesar la imagen.'));
+          return;
+        }
+        context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', PHOTO_QUALITY));
+      };
+      picture.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function EventFormModal({
   busy,
   error,
@@ -34,15 +68,36 @@ export default function EventFormModal({
   const [time, setTime] = useState('09:00');
   const [info, setInfo] = useState('');
   const [pin, setPin] = useState(savedPin ?? '');
+  const [photo, setPhoto] = useState('');
+  const [imageLink, setImageLink] = useState('');
+  const [imageBusy, setImageBusy] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+
+  /** La foto subida manda; si no hay, se usa el enlace pegado. */
+  const image = photo || imageLink.trim();
 
   const valid =
     title.trim().length >= 3 && Boolean(date) && /^\d{2}:\d{2}$/.test(time) && pin.trim().length > 0;
+
+  async function pickPhoto(file: File | undefined) {
+    if (!file) return;
+    setImageError(null);
+    setImageBusy(true);
+    try {
+      setPhoto(await compressImage(file));
+      setImageLink('');
+    } catch {
+      setImageError('No pudimos preparar esa foto. Prueba con otra imagen.');
+    } finally {
+      setImageBusy(false);
+    }
+  }
 
   function submit() {
     if (!valid || busy) return;
     const [hour, minute] = time.split(':').map(Number);
     onSubmit(
-      { kind, title: title.trim(), date, hour, minute, info: info.trim() },
+      { kind, title: title.trim(), date, hour, minute, info: info.trim(), image },
       pin.trim(),
     );
   }
@@ -170,6 +225,72 @@ export default function EventFormModal({
               placeholder="Lugar, categorías, qué llevar, costo de inscripción…"
               className="mt-1.5 w-full resize-none rounded-lg border border-ink-700 bg-ink-950 px-4 py-3 text-ink-100 placeholder-ink-500 outline-none transition focus:border-gold-500 focus:ring-2 focus:ring-gold-500/30"
             />
+          </div>
+
+          <div>
+            <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-ink-500">
+              Foto del evento (opcional)
+            </span>
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="event-image"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-gold-500/40 bg-ink-950 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-gold-300 transition hover:bg-gold-500/10"
+              >
+                {imageBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <ImagePlus className="h-4 w-4" />
+                )}
+                {image ? 'Cambiar foto' : 'Subir foto'}
+              </label>
+              <input
+                id="event-image"
+                type="file"
+                accept="image/*"
+                disabled={busy || imageBusy}
+                onChange={(event) => void pickPhoto(event.target.files?.[0])}
+                className="sr-only"
+              />
+              {image && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhoto('');
+                    setImageLink('');
+                  }}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-ink-700 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-ink-400 transition hover:border-vermilion-500/50 hover:text-vermilion-400"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Quitar foto
+                </button>
+              )}
+            </div>
+
+            <input
+              id="event-image-url"
+              type="url"
+              value={imageLink}
+              onChange={(event) => {
+                setImageLink(event.target.value);
+                if (event.target.value.trim()) setPhoto('');
+              }}
+              placeholder="…o pega un enlace https://"
+              className="mt-2 w-full rounded-lg border border-ink-700 bg-ink-950 px-4 py-3 text-sm text-ink-100 placeholder-ink-500 outline-none transition focus:border-gold-500 focus:ring-2 focus:ring-gold-500/30"
+            />
+
+            {image && (
+              <img
+                src={image}
+                alt="Vista previa de la foto"
+                className="mt-2 h-36 w-full rounded-xl border border-ink-700 object-cover"
+              />
+            )}
+            {imageError && <p className="mt-1.5 text-[11px] text-vermilion-400">{imageError}</p>}
+            <p className="mt-1.5 text-[11px] text-ink-500">
+              Se guarda una versión liviana de la foto para que cargue rápido en todos los teléfonos.
+            </p>
           </div>
 
           <div>
