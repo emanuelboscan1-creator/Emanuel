@@ -50,6 +50,17 @@ export default function EventCard({
     >
       <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-gold-700/0 via-gold-400 to-gold-700/0" />
 
+      {event.image_url && (
+        <div className="-mx-5 -mt-5 mb-4 overflow-hidden rounded-t-2xl border-b border-ink-800 bg-ink-950">
+          <img
+            src={event.image_url}
+            alt="Foto del evento"
+            loading="lazy"
+            className="h-44 w-full object-cover"
+          />
+        </div>
+      )}
+
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <span
