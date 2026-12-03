@@ -1,6 +1,7 @@
 import { CheckCircle2, Clock, Lock, MapPin, User, Users } from 'lucide-react';
 import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
 import {
+  CANCEL_CUTOFF_LABEL,
   CONFIRM_CUTOFF_LABEL,
   classDisplayName,
   classHourRange,
@@ -14,6 +15,7 @@ interface ClassCardProps {
   confirmations: ClassConfirmation[];
   myName: string | null;
   closed: boolean;
+  cancelClosed: boolean;
   onConfirm: (dojoClass: DojoClass) => void;
   onCancel: (confirmation: ClassConfirmation) => void;
   busy: boolean;
@@ -24,6 +26,7 @@ export default function ClassCard({
   confirmations,
   myName,
   closed,
+  cancelClosed,
   onConfirm,
   onCancel,
   busy,
@@ -160,10 +163,10 @@ export default function ClassCard({
                   a las {formatConfirmationTime(myConfirmation.created_at)}
                 </span>
               </span>
-              {closed ? (
+              {cancelClosed ? (
                 <span className="inline-flex items-center gap-1.5 text-xs text-ink-400">
                   <Lock className="h-3.5 w-3.5" />
-                  Lista cerrada
+                  Ya no se puede cancelar ({CANCEL_CUTOFF_LABEL})
                 </span>
               ) : (
                 <button

@@ -12,7 +12,12 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = '0.0.0.0';
 const DIST_DIR = path.join(process.cwd(), 'dist');
 
-const CUTOFF = { hour: 18, minute: 30 };
+/** Confirmar asistencia: hasta las 17:00 del día de la clase. */
+const CONFIRM_CUTOFF = readCutoff(process.env.DOJO_CONFIRM_CUTOFF, { hour: 17, minute: 0 });
+/** Cancelar una asistencia ya confirmada: hasta las 16:40 del día de la clase. */
+const CANCEL_CUTOFF = readCutoff(process.env.DOJO_CANCEL_CUTOFF, { hour: 16, minute: 40 });
+const CONFIRM_CUTOFF_LABEL = formatCutoff(CONFIRM_CUTOFF);
+const CANCEL_CUTOFF_LABEL = formatCutoff(CANCEL_CUTOFF);
 const DEFAULT_TIME_ZONE = 'America/Caracas';
 const MAX_CAPACITY = 35;
 const INSTRUCTOR = 'Sensei Felipe';
@@ -33,6 +38,17 @@ const storage = createStorage();
 
 function pad(value) {
   return String(value).padStart(2, '0');
+}
+
+/** Lee un límite "HH:MM" de una variable de entorno; si no es válido usa el del dojo. */
+function readCutoff(envValue, fallback) {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(envValue ?? '').trim());
+  if (!match) return fallback;
+  return { hour: Number(match[1]), minute: Number(match[2]) };
+}
+
+function formatCutoff(cutoff) {
+  return `${pad(cutoff.hour)}:${pad(cutoff.minute)}`;
 }
 
 function isValidTimeZone(timeZone) {
@@ -148,8 +164,7 @@ function nextClassDay(year, month, day) {
  */
 function activeClassDate(timeZone) {
   const now = timeZoneParts(new Date(), timeZone);
-  const beforeCutoff =
-    now.hour < CUTOFF.hour || (now.hour === CUTOFF.hour && now.minute < CUTOFF.minute);
+  const beforeCutoff = !isPastCutoff(now, CONFIRM_CUTOFF);
 
   if (isClassDay(now.year, now.month, now.day) && beforeCutoff) {
     return `${now.year}-${pad(now.month)}-${pad(now.day)}`;
@@ -172,13 +187,34 @@ function activeClasses(timeZone) {
   }));
 }
 
-/** ¿Ya cerraron las confirmaciones para esa fecha de clase? (18:30 hora del dojo) */
-function confirmationsClosed(classDate, timeZone) {
+/** ¿La hora del dojo ya llegó al límite indicado? */
+function isPastCutoff(now, cutoff) {
+  return now.hour > cutoff.hour || (now.hour === cutoff.hour && now.minute >= cutoff.minute);
+}
+
+/** Compara la fecha de la clase con hoy del dojo y aplica el límite horario. */
+function closedAfterCutoff(classDate, timeZone, cutoff) {
   const now = timeZoneParts(new Date(), timeZone);
   const today = `${now.year}-${pad(now.month)}-${pad(now.day)}`;
   if (classDate < today) return true;
   if (classDate > today) return false;
-  return now.hour > CUTOFF.hour || (now.hour === CUTOFF.hour && now.minute >= CUTOFF.minute);
+  return isPastCutoff(now, cutoff);
+}
+
+/** ¿Ya cerraron las confirmaciones para esa fecha de clase? (17:00 hora del dojo) */
+function confirmationsClosed(classDate, timeZone) {
+  return closedAfterCutoff(classDate, timeZone, CONFIRM_CUTOFF);
+}
+
+/** ¿Ya cerró la opción de cancelar la asistencia? (16:40 hora del dojo) */
+function cancellationsClosed(classDate, timeZone) {
+  return closedAfterCutoff(classDate, timeZone, CANCEL_CUTOFF);
+}
+
+/** Fecha (YYYY-MM-DD) que llevan los ids de clase: ninos-2026-12-04. */
+function classDateFromId(classId) {
+  const match = /(\d{4}-\d{2}-\d{2})$/.exec(String(classId ?? ''));
+  return match ? match[1] : null;
 }
 
 function normalizeName(value) {
@@ -295,6 +331,8 @@ async function handleApi(request, response, url) {
     sendJson(response, 200, {
       time_zone: timeZone,
       class_weekdays: CLASS_WEEKDAYS,
+      confirm_cutoff: CONFIRM_CUTOFF_LABEL,
+      cancel_cutoff: CANCEL_CUTOFF_LABEL,
       classes: activeClasses(timeZone),
     });
     return true;
@@ -338,7 +376,9 @@ async function handleApi(request, response, url) {
       return true;
     }
     if (confirmationsClosed(target.date, timeZone)) {
-      sendJson(response, 403, { error: 'Las confirmaciones cerraron a las 18:30.' });
+      sendJson(response, 403, {
+        error: `Las confirmaciones cerraron a las ${CONFIRM_CUTOFF_LABEL}.`,
+      });
       return true;
     }
 
@@ -385,9 +425,13 @@ async function handleApi(request, response, url) {
       return true;
     }
     const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
-    const target = activeClasses(timeZone).find((row) => row.id === existing.class_id);
-    if (target && confirmationsClosed(target.date, timeZone)) {
-      sendJson(response, 403, { error: 'La lista de esa clase ya está cerrada (18:30).' });
+    // La fecha sale del propio id de la clase, así el límite se respeta aunque la
+    // clase ya no aparezca en la lista de la app.
+    const classDate = classDateFromId(existing.class_id);
+    if (classDate && cancellationsClosed(classDate, timeZone)) {
+      sendJson(response, 403, {
+        error: `Ya no puedes cancelar tu asistencia: el límite es a las ${CANCEL_CUTOFF_LABEL} del día de la clase.`,
+      });
       return true;
     }
     await storage.removeConfirmation(id);
