@@ -1,11 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CircleAlert, Clock, Loader2, Lock, Plus, RefreshCw, Users } from 'lucide-react';
+import {
+  CalendarDays,
+  CircleAlert,
+  Clock,
+  Loader2,
+  Lock,
+  Plus,
+  RefreshCw,
+  Users,
+} from 'lucide-react';
 import ClassCard from '@/components/ClassCard';
 import ConfirmModal from '@/components/ConfirmModal';
 import DojoEmblem from '@/components/DojoEmblem';
+import EventCard from '@/components/EventCard';
+import EventFormModal from '@/components/EventFormModal';
+import EventSignupModal from '@/components/EventSignupModal';
 import InstallAppButton from '@/components/InstallAppButton';
 import InstructorPanel from '@/components/InstructorPanel';
-import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
+import type { ClassConfirmation, DojoClass, DojoEvent, EventSignup } from '@/lib/supabase';
 import {
   CANCEL_CUTOFF_LABEL,
   CONFIRM_CUTOFF_LABEL,
@@ -17,13 +29,21 @@ import {
 } from '@/lib/format';
 import {
   addConfirmation,
+  addEventSignup,
+  createEvent,
   loadClasses,
   loadConfirmations,
+  loadEvents,
   removeConfirmation,
-  subscribeConfirmations,
+  removeEvent,
+  removeEventSignup,
+  subscribeUpdates,
+  type EventInput,
 } from '@/lib/store';
 
 const MY_NAME_KEY = 'dojo_my_name';
+/** Código del sensei, guardado solo en el teléfono del profesor. */
+const TEACHER_PIN_KEY = 'dojo_teacher_pin';
 
 function groupByHour(classes: DojoClass[]): { hour: string; classes: DojoClass[] }[] {
   const groups = new Map<number, DojoClass[]>();
@@ -63,6 +83,17 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
 
+  // Eventos: torneos, exámenes de grado y convivencias.
+  const [events, setEvents] = useState<DojoEvent[]>([]);
+  const [eventSignups, setEventSignups] = useState<EventSignup[]>([]);
+  const [teacherPin, setTeacherPin] = useState<string | null>(() =>
+    localStorage.getItem(TEACHER_PIN_KEY),
+  );
+  const [eventFormOpen, setEventFormOpen] = useState(false);
+  const [signupTarget, setSignupTarget] = useState<DojoEvent | null>(null);
+  const [eventBusy, setEventBusy] = useState(false);
+  const [eventError, setEventError] = useState<string | null>(null);
+
   // Mantiene al día los cierres (17:00 para confirmar, 16:40 para cancelar).
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
@@ -73,12 +104,15 @@ export default function App() {
     if (showSpinner) setLoading(true);
     setLoadError(null);
     try {
-      const [classRows, confirmationRows] = await Promise.all([
+      const [classRows, confirmationRows, eventData] = await Promise.all([
         loadClasses(),
         loadConfirmations(),
+        loadEvents(),
       ]);
       setClasses(classRows);
       setConfirmations(confirmationRows);
+      setEvents(eventData.events);
+      setEventSignups(eventData.signups);
     } catch {
       setLoadError('No pudimos cargar las clases. Revisa tu conexión e inténtalo de nuevo.');
     } finally {
@@ -88,10 +122,16 @@ export default function App() {
 
   useEffect(() => {
     void load();
-    const unsubscribe = subscribeConfirmations(() => {
+    const unsubscribe = subscribeUpdates(() => {
       void (async () => {
         try {
-          setConfirmations(await loadConfirmations());
+          const [confirmationRows, eventData] = await Promise.all([
+            loadConfirmations(),
+            loadEvents(),
+          ]);
+          setConfirmations(confirmationRows);
+          setEvents(eventData.events);
+          setEventSignups(eventData.signups);
         } catch {
           /* el siguiente refresco manual lo resolverá */
         }
@@ -119,6 +159,112 @@ export default function App() {
   }, [openClasses, now]);
 
   const totalConfirmed = confirmations.length;
+
+  const upcomingEvents = useMemo(
+    () =>
+      events
+        .filter((event) => !event.past)
+        .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()),
+    [events],
+  );
+
+  const pastEvents = useMemo(
+    () =>
+      events
+        .filter((event) => event.past)
+        .sort((a, b) => new Date(b.starts_at).getTime() - new Date(a.starts_at).getTime()),
+    [events],
+  );
+
+  async function reloadEvents() {
+    const data = await loadEvents();
+    setEvents(data.events);
+    setEventSignups(data.signups);
+  }
+
+  async function handleCreateEvent(input: EventInput, pin: string) {
+    setEventBusy(true);
+    setEventError(null);
+    try {
+      await createEvent(input, pin);
+      localStorage.setItem(TEACHER_PIN_KEY, pin);
+      setTeacherPin(pin);
+      await reloadEvents();
+      setEventFormOpen(false);
+      setToast('Evento publicado. Ya pueden postularse.');
+    } catch (error) {
+      setEventError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'No pudimos publicar el evento. Inténtalo de nuevo.',
+      );
+    } finally {
+      setEventBusy(false);
+    }
+  }
+
+  async function handleEventSignup(event: DojoEvent, name: string) {
+    setEventBusy(true);
+    setEventError(null);
+    try {
+      await addEventSignup(event.id, name);
+      localStorage.setItem(MY_NAME_KEY, name);
+      setMyName(name);
+      await reloadEvents();
+      setSignupTarget(null);
+      setToast(`¡Listo, ${name.split(' ')[0]}! Quedaste postulado en ${event.title}.`);
+    } catch (error) {
+      setEventError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'No pudimos registrar tu postulación. Inténtalo de nuevo.',
+      );
+    } finally {
+      setEventBusy(false);
+    }
+  }
+
+  async function handleLeaveEventSignup(signup: EventSignup) {
+    setEventBusy(true);
+    try {
+      await removeEventSignup(signup.event_id, signup.id, myName);
+      await reloadEvents();
+      setToast('Quitamos tu postulación.');
+    } catch (error) {
+      setToast(
+        error instanceof Error && error.message
+          ? error.message
+          : 'No pudimos quitar tu postulación. Inténtalo de nuevo.',
+      );
+    } finally {
+      setEventBusy(false);
+    }
+  }
+
+  async function handleDeleteEvent(event: DojoEvent) {
+    if (!teacherPin) {
+      setToast('Escribe el código del sensei para borrar un evento.');
+      setEventFormOpen(true);
+      return;
+    }
+    if (!window.confirm(`¿Borrar el evento "${event.title}"? También se borran sus postulaciones.`)) {
+      return;
+    }
+    setEventBusy(true);
+    try {
+      await removeEvent(event.id, teacherPin);
+      await reloadEvents();
+      setToast('Evento borrado.');
+    } catch (error) {
+      setToast(
+        error instanceof Error && error.message
+          ? error.message
+          : 'No pudimos borrar el evento. Inténtalo de nuevo.',
+      );
+    } finally {
+      setEventBusy(false);
+    }
+  }
 
   async function handleConfirm(dojoClass: DojoClass, name: string) {
     if (isConfirmationClosed(dojoClass.starts_at, new Date())) {
@@ -336,6 +482,80 @@ export default function App() {
           })}
 
         {!loading && !loadError && (
+          <section className="space-y-4">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-gold-500/40 bg-gold-500/10 px-3 py-1 font-display text-sm font-semibold uppercase tracking-[0.16em] text-gold-300">
+                <CalendarDays className="h-4 w-4" />
+                Eventos
+              </span>
+              <div className="h-px flex-1 bg-gradient-to-r from-gold-500/40 to-transparent" />
+              <button
+                type="button"
+                onClick={() => {
+                  setEventError(null);
+                  setEventFormOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gold-500/40 px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-gold-300 transition hover:bg-gold-500/10"
+              >
+                <Plus className="h-4 w-4" />
+                Publicar
+              </button>
+            </div>
+
+            <p className="text-sm text-ink-400">
+              Torneos, exámenes de grado y convivencias.{' '}
+              <strong className="font-semibold text-gold-300">Cupos libres:</strong> pueden participar
+              todos los que quieran.
+            </p>
+
+            {events.length === 0 && (
+              <div className="rounded-2xl border border-dashed border-ink-700 bg-ink-900/50 px-6 py-10 text-center text-sm text-ink-400">
+                Todavía no hay eventos publicados.
+              </div>
+            )}
+
+            {upcomingEvents.map((event) => (
+              <EventCard
+                key={event.id}
+                event={event}
+                signups={eventSignups.filter((signup) => signup.event_id === event.id)}
+                canManage={Boolean(teacherPin)}
+                busy={eventBusy}
+                onSignup={(target) => {
+                  setEventError(null);
+                  setSignupTarget(target);
+                }}
+                onLeave={handleLeaveEventSignup}
+                onDelete={handleDeleteEvent}
+              />
+            ))}
+
+            {pastEvents.length > 0 && (
+              <div className="space-y-3 pt-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-ink-500">
+                  Eventos que ya pasaron
+                </p>
+                {pastEvents.map((event) => (
+                  <EventCard
+                    key={event.id}
+                    event={event}
+                    signups={eventSignups.filter((signup) => signup.event_id === event.id)}
+                    canManage={Boolean(teacherPin)}
+                    busy={eventBusy}
+                    onSignup={(target) => {
+                      setEventError(null);
+                      setSignupTarget(target);
+                    }}
+                    onLeave={handleLeaveEventSignup}
+                    onDelete={handleDeleteEvent}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {!loading && !loadError && (
           <InstructorPanel
             classes={classes}
             confirmations={confirmations}
@@ -363,6 +583,33 @@ export default function App() {
           onClose={() => {
             setModalOpen(false);
             setModalError(null);
+          }}
+        />
+      )}
+
+      {eventFormOpen && (
+        <EventFormModal
+          busy={eventBusy}
+          error={eventError}
+          savedPin={teacherPin}
+          onSubmit={handleCreateEvent}
+          onClose={() => {
+            setEventFormOpen(false);
+            setEventError(null);
+          }}
+        />
+      )}
+
+      {signupTarget && (
+        <EventSignupModal
+          event={signupTarget}
+          savedName={myName}
+          busy={eventBusy}
+          error={eventError}
+          onSubmit={(name) => handleEventSignup(signupTarget, name)}
+          onClose={() => {
+            setSignupTarget(null);
+            setEventError(null);
           }}
         />
       )}
