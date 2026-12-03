@@ -547,6 +547,7 @@ export default function App() {
               <div className="h-px flex-1 bg-gradient-to-r from-gold-500/40 to-transparent" />
               <button
                 type="button"
+                id="publish-event"
                 onClick={() => {
                   setEventError(null);
                   setEventFormOpen(true);
