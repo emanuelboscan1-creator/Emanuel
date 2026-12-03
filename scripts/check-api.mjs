@@ -569,6 +569,65 @@ async function checkEvents() {
     const empty = await api(base, `/api/events?tz=${encodeURIComponent(TZ)}`);
     assert.equal(empty.body.events.length, 0, 'ya no quedan eventos');
     assert.equal(empty.body.signups.length, 0, 'las postulaciones del evento también se borraron');
+
+    // 8. Foto del evento: se guarda la imagen liviana y vuelve al leer los eventos.
+    const tinyPhoto =
+      'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABmX/9k=';
+    const withPhoto = await api(base, '/api/events', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'convivencia',
+        title: 'Convivencia con foto',
+        date: eventDate,
+        hour: 11,
+        minute: 0,
+        info: 'Traer algo para compartir',
+        image: tinyPhoto,
+        pin,
+      }),
+    });
+    assert.equal(withPhoto.status, 201, 'se publica un evento con foto');
+    assert.equal(withPhoto.body.event.image_url, tinyPhoto, 'la foto vuelve al publicar');
+
+    const withPhotoListed = await api(base, `/api/events?tz=${encodeURIComponent(TZ)}`);
+    const photoRow = withPhotoListed.body.events.find((row) => row.id === withPhoto.body.event.id);
+    assert.equal(photoRow.image_url, tinyPhoto, 'la foto queda guardada en el evento');
+
+    const badPhoto = await api(base, '/api/events', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'torneo',
+        title: 'Evento con foto inválida',
+        date: eventDate,
+        hour: 12,
+        minute: 0,
+        image: 'javascript:alert(1)',
+        pin,
+      }),
+    });
+    assert.equal(badPhoto.status, 400, 'una foto que no es imagen se rechaza');
+
+    const noPhoto = await api(base, '/api/events', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'examen',
+        title: 'Examen sin foto',
+        date: eventDate,
+        hour: 13,
+        minute: 0,
+        pin,
+      }),
+    });
+    assert.equal(noPhoto.status, 201, 'la foto es opcional');
+    assert.equal(noPhoto.body.event.image_url, '', 'un evento sin foto queda vacío, no roto');
+
+    for (const created of [withPhoto.body.event.id, noPhoto.body.event.id]) {
+      const cleanup = await api(base, `/api/events/${created}`, {
+        method: 'DELETE',
+        headers: { 'x-teacher-pin': pin },
+      });
+      assert.equal(cleanup.status, 204, 'la prueba de foto limpia lo que publicó');
+    }
   } finally {
     await server.stop();
   }
