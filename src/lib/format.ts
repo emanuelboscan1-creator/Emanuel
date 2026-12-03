@@ -1,7 +1,12 @@
-/** Hora límite (local) para confirmar asistencia: 18:30 del día de la clase. */
-export const CONFIRM_CUTOFF_HOUR = 18;
-export const CONFIRM_CUTOFF_MINUTE = 30;
-export const CONFIRM_CUTOFF_LABEL = '18:30';
+/** Hora límite (local) para confirmar asistencia: 17:00 del día de la clase. */
+export const CONFIRM_CUTOFF_HOUR = 17;
+export const CONFIRM_CUTOFF_MINUTE = 0;
+export const CONFIRM_CUTOFF_LABEL = '17:00';
+
+/** Hora límite (local) para cancelar una asistencia ya confirmada: 16:40. */
+export const CANCEL_CUTOFF_HOUR = 16;
+export const CANCEL_CUTOFF_MINUTE = 40;
+export const CANCEL_CUTOFF_LABEL = '16:40';
 
 export function formatClassDate(iso: string): { weekday: string; date: string; time: string } {
   const d = new Date(iso);
@@ -35,6 +40,18 @@ export function confirmationCloseAt(startsAt: string): Date {
 
 export function isConfirmationClosed(startsAt: string, now: Date = new Date()): boolean {
   return now.getTime() >= confirmationCloseAt(startsAt).getTime();
+}
+
+/** Momento en que se cierra la opción de cancelar una asistencia. */
+export function cancellationCloseAt(startsAt: string): Date {
+  const close = new Date(startsAt);
+  close.setHours(CANCEL_CUTOFF_HOUR, CANCEL_CUTOFF_MINUTE, 0, 0);
+  return close;
+}
+
+/** ¿Ya pasó la hora para cancelar la asistencia de esa clase? */
+export function isCancellationClosed(startsAt: string, now: Date = new Date()): boolean {
+  return now.getTime() >= cancellationCloseAt(startsAt).getTime();
 }
 
 export function minutesUntilClose(startsAt: string, now: Date = new Date()): number {
