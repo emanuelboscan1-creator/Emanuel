@@ -7,9 +7,11 @@ import InstallAppButton from '@/components/InstallAppButton';
 import InstructorPanel from '@/components/InstructorPanel';
 import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
 import {
+  CANCEL_CUTOFF_LABEL,
   CONFIRM_CUTOFF_LABEL,
   classDisplayName,
   classHourRange,
+  isCancellationClosed,
   isConfirmationClosed,
   minutesUntilClose,
 } from '@/lib/format';
@@ -61,7 +63,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
 
-  // Mantiene el cierre de las 18:30 y los contadores al día sin recargar.
+  // Mantiene al día los cierres (17:00 para confirmar, 16:40 para cancelar).
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(timer);
@@ -160,8 +162,10 @@ export default function App() {
 
   async function handleCancel(confirmation: ClassConfirmation) {
     const target = classes.find((c) => c.id === confirmation.class_id);
-    if (target && isConfirmationClosed(target.starts_at, new Date())) {
-      setToast(`La lista de ${classDisplayName(target)} ya está cerrada (${CONFIRM_CUTOFF_LABEL}).`);
+    if (target && isCancellationClosed(target.starts_at, new Date())) {
+      setToast(
+        `Ya no puedes cancelar tu asistencia: el límite es a las ${CANCEL_CUTOFF_LABEL} del día de la clase.`,
+      );
       return;
     }
 
@@ -232,8 +236,10 @@ export default function App() {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-gold-500/25 bg-ink-900/70 px-4 py-3 text-sm text-ink-200">
           <Lock className="h-4 w-4 text-gold-400" />
           <span>
-            Las confirmaciones cierran a las{' '}
-            <strong className="font-semibold text-gold-300">{CONFIRM_CUTOFF_LABEL}</strong> del día de
+            Confirmar hasta las{' '}
+            <strong className="font-semibold text-gold-300">{CONFIRM_CUTOFF_LABEL}</strong> y cancelar
+            hasta las{' '}
+            <strong className="font-semibold text-gold-300">{CANCEL_CUTOFF_LABEL}</strong> del día de
             la clase.
           </span>
           {nextCloseMinutes !== null && nextCloseMinutes > 0 && (
@@ -314,6 +320,7 @@ export default function App() {
                       confirmations={confirmations.filter((c) => c.class_id === dojoClass.id)}
                       myName={myName}
                       closed={isConfirmationClosed(dojoClass.starts_at, now)}
+                      cancelClosed={isCancellationClosed(dojoClass.starts_at, now)}
                       onConfirm={(c) => {
                         setPreselectedClass(c);
                         setModalError(null);

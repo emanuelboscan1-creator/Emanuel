@@ -100,7 +100,11 @@ async function api(base, pathname, init) {
 /* ------------------------ Escenario 1: archivo local ----------------------- */
 
 async function checkFileStorage() {
-  const server = await startServer(4599);
+  // Los límites de horario se prueban aparte (escenario 5): aquí se dejan abiertos.
+  const server = await startServer(4599, {
+    DOJO_CONFIRM_CUTOFF: '23:59',
+    DOJO_CANCEL_CUTOFF: '23:59',
+  });
   try {
     const { base, health } = server;
     assert.equal(health.ok, true, 'health debe responder ok');
@@ -239,6 +243,8 @@ async function checkFallbackWhenDatabaseFails() {
     // Puerto cerrado: simula una base caída o sin tablas creadas.
     SUPABASE_URL: 'http://127.0.0.1:1',
     SUPABASE_ANON_KEY: 'clave-de-prueba',
+    DOJO_CONFIRM_CUTOFF: '23:59',
+    DOJO_CANCEL_CUTOFF: '23:59',
   });
   try {
     const { base, health } = server;
@@ -281,6 +287,8 @@ async function checkMissingTables() {
     SUPABASE_URL: 'http://127.0.0.1:4596',
     SUPABASE_ANON_KEY: 'clave-de-prueba',
     DATABASE_URL: '',
+    DOJO_CONFIRM_CUTOFF: '23:59',
+    DOJO_CANCEL_CUTOFF: '23:59',
   });
   try {
     const { base, health } = server;
@@ -346,6 +354,65 @@ async function checkClassDays() {
   }
 }
 
+/* ------------ Escenario 5: horas límite para confirmar y cancelar ----------- */
+
+/** Día de la semana en el dojo (0 = domingo … 6 = sábado). */
+function dojoWeekday() {
+  const short = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' }).format(
+    new Date(),
+  );
+  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(short);
+}
+
+async function checkCutoffs() {
+  // Valores del dojo: confirmar hasta las 17:00, cancelar hasta las 16:40.
+  const defaults = await startServer(4593);
+  try {
+    const classes = await api(defaults.base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(classes.body.confirm_cutoff, '17:00', 'confirmar debe cerrar a las 17:00');
+    assert.equal(classes.body.cancel_cutoff, '16:40', 'cancelar debe cerrar a las 16:40');
+  } finally {
+    await defaults.stop();
+  }
+
+  // Hoy es día de clase y todavía se puede confirmar, pero ya no cancelar:
+  // el servidor debe rechazar la cancelación aunque el teléfono la pida.
+  const server = await startServer(4592, {
+    DOJO_CLASS_DAYS: String(dojoWeekday()),
+    DOJO_CONFIRM_CUTOFF: '23:59',
+    DOJO_CANCEL_CUTOFF: '00:00',
+  });
+  try {
+    const classes = await api(server.base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
+    const ninos = classes.body.classes.find((row) => row.id.startsWith('ninos-'));
+    assert.ok(ninos, 'debe existir la clase de niños');
+
+    const created = await api(server.base, '/api/confirmations', {
+      method: 'POST',
+      body: JSON.stringify({
+        class_id: ninos.id,
+        student_name: 'Pedro Silva',
+        owner_token: PHONE_A,
+        tz: TZ,
+      }),
+    });
+    assert.equal(created.status, 201, 'confirmar debe seguir abierto hasta su hora límite');
+
+    const removed = await api(
+      server.base,
+      `/api/confirmations/${created.body.confirmation.id}?tz=${encodeURIComponent(TZ)}`,
+      { method: 'DELETE', headers: { 'x-owner-token': PHONE_A } },
+    );
+    assert.equal(removed.status, 403, 'pasada la hora de cancelar no se puede cancelar');
+    assert.match(removed.body.error ?? '', /00:00/, 'el aviso debe indicar la hora límite');
+
+    const stillListed = await api(server.base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(stillListed.body.confirmations.length, 1, 'la confirmación sigue en la lista');
+  } finally {
+    await server.stop();
+  }
+}
+
 try {
   // Detección del aviso de tabla inexistente frente a un error de conexión.
   assert.equal(
@@ -366,6 +433,8 @@ try {
   console.log('Escenario 3 (sin tablas): la app avisa y sigue funcionando.');
   await checkClassDays();
   console.log('Escenario 4 (días de clase): sin martes ni jueves; se ofrece el próximo día con clase.');
+  await checkCutoffs();
+  console.log('Escenario 5 (horas límite): confirmar hasta las 17:00 y cancelar hasta las 16:40.');
   console.log('API del dojo: todas las comprobaciones pasaron.');
 } catch (error) {
   console.error('FALLO en la prueba de la API:', error.message);
