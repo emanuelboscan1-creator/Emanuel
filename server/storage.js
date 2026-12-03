@@ -25,7 +25,8 @@ const EVENTS_TABLE = 'dojo_events';
 const SIGNUPS_TABLE = 'dojo_event_signups';
 const TIMEZONE_KEY = 'timezone';
 const SELECT_COLUMNS = 'select=id,class_id,student_name,created_at,owner_token';
-const EVENT_COLUMNS = 'select=id,kind,title,event_date,start_hour,start_minute,info,created_at';
+const EVENT_COLUMNS =
+  'select=id,kind,title,event_date,start_hour,start_minute,info,image_url,created_at';
 const SIGNUP_COLUMNS = 'select=id,event_id,student_name,created_at,owner_token';
 
 // Limpieza pedida por el sensei: borra las confirmaciones de prueba del 2 de
@@ -190,11 +191,13 @@ function createSupabaseBackend({ url, key }) {
       return rows?.[0] ?? null;
     },
 
-    async addEvent({ kind, title, event_date, start_hour, start_minute, info }) {
+    async addEvent({ kind, title, event_date, start_hour, start_minute, info, image_url }) {
       const rows = await call(EVENTS_TABLE, {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
-        body: JSON.stringify([{ kind, title, event_date, start_hour, start_minute, info }]),
+        body: JSON.stringify([
+          { kind, title, event_date, start_hour, start_minute, info, image_url: image_url ?? '' },
+        ]),
       });
       return rows?.[0] ?? null;
     },
@@ -370,7 +373,7 @@ function createFileBackend() {
       return store.events.find((row) => row.id === id) ?? null;
     },
 
-    async addEvent({ kind, title, event_date, start_hour, start_minute, info }) {
+    async addEvent({ kind, title, event_date, start_hour, start_minute, info, image_url }) {
       const event = {
         id: crypto.randomUUID(),
         kind,
@@ -379,6 +382,7 @@ function createFileBackend() {
         start_hour,
         start_minute,
         info,
+        image_url: image_url ?? '',
         created_at: new Date().toISOString(),
       };
       store.events.push(event);

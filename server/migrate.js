@@ -74,6 +74,9 @@ CREATE TABLE IF NOT EXISTS dojo_events (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Foto del evento (opcional): enlace o imagen comprimida guardada como data URL.
+ALTER TABLE dojo_events ADD COLUMN IF NOT EXISTS image_url text NOT NULL DEFAULT '';
+
 -- Postulaciones a cada evento. Cupos libres: no hay límite de participantes,
 -- solo se evita que el mismo nombre quede dos veces en el mismo evento.
 CREATE TABLE IF NOT EXISTS dojo_event_signups (
