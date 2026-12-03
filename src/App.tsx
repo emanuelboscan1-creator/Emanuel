@@ -82,6 +82,18 @@ export default function App() {
   const [cardBusy, setCardBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
+  // Apartados de la app: las clases de siempre y los eventos del dojo.
+  const [tab, setTab] = useState<'classes' | 'events'>(() =>
+    window.location.hash === '#eventos' ? 'events' : 'classes',
+  );
+
+  function changeTab(next: 'classes' | 'events') {
+    setTab(next);
+    const hash = next === 'events' ? '#eventos' : '#clases';
+    if (window.location.hash !== hash) {
+      window.history.replaceState(null, '', hash);
+    }
+  }
 
   // Eventos: torneos, exámenes de grado y convivencias.
   const [events, setEvents] = useState<DojoEvent[]>([]);
@@ -365,6 +377,48 @@ export default function App() {
       <main className="relative mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         <div className="dojo-grid pointer-events-none absolute inset-0 -z-10 opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent_60%)]" />
 
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-gold-500/25 bg-ink-900/70 p-1.5">
+          <button
+            type="button"
+            onClick={() => changeTab('classes')}
+            aria-pressed={tab === 'classes'}
+            aria-label="Clases"
+            className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-display text-sm font-bold uppercase tracking-[0.16em] transition ${
+              tab === 'classes'
+                ? 'bg-gradient-to-r from-gold-600 to-gold-400 text-ink-950 shadow shadow-gold-900/30'
+                : 'text-ink-300 hover:bg-gold-500/10 hover:text-gold-200'
+            }`}
+          >
+            <Clock className="h-4 w-4" />
+            Clases
+          </button>
+          <button
+            type="button"
+            onClick={() => changeTab('events')}
+            aria-pressed={tab === 'events'}
+            aria-label="Eventos"
+            className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-display text-sm font-bold uppercase tracking-[0.16em] transition ${
+              tab === 'events'
+                ? 'bg-gradient-to-r from-gold-600 to-gold-400 text-ink-950 shadow shadow-gold-900/30'
+                : 'text-ink-300 hover:bg-gold-500/10 hover:text-gold-200'
+            }`}
+          >
+            <CalendarDays className="h-4 w-4" />
+            Eventos
+            {events.length > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                  tab === 'events' ? 'bg-ink-950/25 text-ink-950' : 'bg-gold-500/20 text-gold-300'
+                }`}
+              >
+                {events.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {tab === 'classes' && (
+          <>
         <button
           type="button"
           onClick={() => {
@@ -480,8 +534,10 @@ export default function App() {
               </section>
             );
           })}
+          </>
+        )}
 
-        {!loading && !loadError && (
+        {!loading && !loadError && tab === 'events' && (
           <section className="space-y-4">
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-gold-500/40 bg-gold-500/10 px-3 py-1 font-display text-sm font-semibold uppercase tracking-[0.16em] text-gold-300">
