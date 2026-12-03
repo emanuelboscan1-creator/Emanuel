@@ -358,11 +358,12 @@ function createFileBackend() {
     },
 
     async listEvents() {
-      return [...store.events].sort((a, b) =>
-        `${a.event_date} ${pad2(a.start_hour)}:${pad2(a.start_minute)}`.localeCompare(
-          `${b.event_date} ${pad2(b.start_hour)}:${pad2(b.start_minute)}`,
-        ),
-      );
+      return [...store.events].sort((a, b) => {
+        if (a.event_date !== b.event_date) return a.event_date < b.event_date ? -1 : 1;
+        const left = Number(a.start_hour) * 60 + Number(a.start_minute);
+        const right = Number(b.start_hour) * 60 + Number(b.start_minute);
+        return left - right;
+      });
     },
 
     async getEvent(id) {

@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { promises as fs } from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { createStorage } from './storage.js';
 
@@ -22,6 +23,21 @@ const DEFAULT_TIME_ZONE = 'America/Caracas';
 const MAX_CAPACITY = 35;
 const INSTRUCTOR = 'Sensei Felipe';
 const LOCATION = 'Dojo Kemono · Sala principal';
+
+/** Tipos de evento que puede publicar el sensei. */
+const EVENT_KINDS = [
+  { key: 'torneo', label: 'Torneo' },
+  { key: 'examen', label: 'Examen de grado' },
+  { key: 'convivencia', label: 'Convivencia' },
+];
+const EVENT_KIND_KEYS = EVENT_KINDS.map((row) => row.key);
+const EVENT_TITLE_MAX = 80;
+const EVENT_INFO_MAX = 600;
+/**
+ * Código del sensei para publicar o borrar eventos.
+ * Se puede cambiar sin tocar el código con la variable DOJO_TEACHER_PIN.
+ */
+const TEACHER_PIN = String(process.env.DOJO_TEACHER_PIN || 'kemono').trim();
 
 /** 19:00 → Clase Niños · 20:00 → Clase Juveniles */
 const CLASS_TEMPLATES = [
@@ -104,6 +120,102 @@ async function resolveTimeZone(requestTimeZone) {
     return requestTimeZone;
   }
   return isValidTimeZone(requestTimeZone) ? requestTimeZone : DEFAULT_TIME_ZONE;
+}
+
+/* ---------------------------------- eventos --------------------------------- */
+
+function eventKindLabel(kind) {
+  return EVENT_KINDS.find((row) => row.key === kind)?.label ?? 'Evento';
+}
+
+/** Compara el código del sensei sin delatar cuánto se acertó. */
+function pinMatches(candidate) {
+  const given = Buffer.from(String(candidate ?? ''));
+  const expected = Buffer.from(TEACHER_PIN);
+  if (given.length !== expected.length) return false;
+  return crypto.timingSafeEqual(given, expected);
+}
+
+/** Freno simple a quien intente adivinar el código a la fuerza. */
+const pinAttempts = new Map();
+const PIN_MAX_ATTEMPTS = 5;
+const PIN_BLOCK_MS = 60_000;
+
+function pinBlocked(ip) {
+  const entry = pinAttempts.get(ip);
+  if (!entry?.blockedUntil) return false;
+  if (entry.blockedUntil > Date.now()) return true;
+  pinAttempts.delete(ip);
+  return false;
+}
+
+function registerPinFailure(ip) {
+  const entry = pinAttempts.get(ip) ?? { count: 0, blockedUntil: 0 };
+  entry.count += 1;
+  if (entry.count >= PIN_MAX_ATTEMPTS) {
+    entry.blockedUntil = Date.now() + PIN_BLOCK_MS;
+    entry.count = 0;
+  }
+  pinAttempts.set(ip, entry);
+}
+
+function readTeacherPin(request, url) {
+  return String(request.headers['x-teacher-pin'] ?? url.searchParams.get('pin') ?? '');
+}
+
+/** Fecha del evento en formato YYYY-MM-DD, o null si no es una fecha real. */
+function normalizeEventDate(value) {
+  const text = String(value ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
+  const [year, month, day] = text.split('-').map(Number);
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return text;
+}
+
+function readClock(value, max) {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0 || number > max) return null;
+  return number;
+}
+
+function todayInZone(timeZone) {
+  const now = timeZoneParts(new Date(), timeZone);
+  return `${now.year}-${pad(now.month)}-${pad(now.day)}`;
+}
+
+/** El evento ya comenzó: se deja de mostrar como próximo y cierra postulaciones. */
+function eventStarted(event, timeZone) {
+  const now = timeZoneParts(new Date(), timeZone);
+  const today = `${now.year}-${pad(now.month)}-${pad(now.day)}`;
+  if (event.event_date < today) return true;
+  if (event.event_date > today) return false;
+  const hour = Number(event.start_hour);
+  const minute = Number(event.start_minute);
+  return now.hour > hour || (now.hour === hour && now.minute >= minute);
+}
+
+/** Forma pública de un evento (sin datos internos) con su número de postulados. */
+function publicEvent(event, timeZone, signupCount) {
+  return {
+    id: event.id,
+    kind: event.kind,
+    kind_label: eventKindLabel(event.kind),
+    title: event.title,
+    date: event.event_date,
+    hour: Number(event.start_hour),
+    minute: Number(event.start_minute),
+    info: event.info ?? '',
+    created_at: event.created_at,
+    signup_count: signupCount,
+    past: eventStarted(event, timeZone),
+  };
 }
 
 /* ------------------------------- días de clase ------------------------------ */
@@ -435,6 +547,201 @@ async function handleApi(request, response, url) {
       return true;
     }
     await storage.removeConfirmation(id);
+    response.writeHead(204).end();
+    return true;
+  }
+
+  /* --------------------------------- eventos --------------------------------- */
+
+  if (pathname === '/api/events' && request.method === 'GET') {
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    const ownerToken = readOwnerToken(request, url);
+    const rows = await storage.listEvents();
+    const signups = await storage.listEventSignups(rows.map((row) => row.id));
+    // El token de cada teléfono nunca sale del servidor: solo se marca lo mío.
+    const safeSignups = signups.map((row) => {
+      const { owner_token: rowOwner, ...rest } = row;
+      return { ...rest, mine: Boolean(ownerToken && rowOwner && rowOwner === ownerToken) };
+    });
+    const events = rows.map((row) =>
+      publicEvent(
+        row,
+        timeZone,
+        safeSignups.filter((signup) => signup.event_id === row.id).length,
+      ),
+    );
+    sendJson(response, 200, { time_zone: timeZone, kinds: EVENT_KINDS, events, signups: safeSignups });
+    return true;
+  }
+
+  if (pathname === '/api/events' && request.method === 'POST') {
+    let body;
+    try {
+      body = await readJsonBody(request);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+
+    const ip = request.socket.remoteAddress ?? 'desconocido';
+    if (pinBlocked(ip)) {
+      sendJson(response, 429, {
+        error: 'Demasiados intentos con el código. Espera un minuto e inténtalo otra vez.',
+      });
+      return true;
+    }
+    if (!pinMatches(body.pin ?? readTeacherPin(request, url))) {
+      registerPinFailure(ip);
+      sendJson(response, 403, { error: 'Código del sensei incorrecto.' });
+      return true;
+    }
+    pinAttempts.delete(ip);
+
+    const timeZone = await resolveTimeZone(body.tz);
+    const kind = String(body.kind ?? '').trim();
+    const title = String(body.title ?? '').replace(/\s+/g, ' ').trim();
+    const date = normalizeEventDate(body.date);
+    const hour = readClock(body.hour, 23);
+    const minute = readClock(body.minute, 59);
+    const info = String(body.info ?? '').trim().slice(0, EVENT_INFO_MAX);
+
+    if (!EVENT_KIND_KEYS.includes(kind)) {
+      sendJson(response, 400, { error: 'Elige el tipo de evento.' });
+      return true;
+    }
+    if (title.length < 3 || title.length > EVENT_TITLE_MAX) {
+      sendJson(response, 400, { error: 'El título debe tener entre 3 y 80 letras.' });
+      return true;
+    }
+    if (!date) {
+      sendJson(response, 400, { error: 'Elige una fecha válida para el evento.' });
+      return true;
+    }
+    if (hour === null || minute === null) {
+      sendJson(response, 400, { error: 'Elige la hora del evento.' });
+      return true;
+    }
+    if (date < todayInZone(timeZone)) {
+      sendJson(response, 400, { error: 'La fecha del evento ya pasó.' });
+      return true;
+    }
+
+    const created = await storage.addEvent({
+      kind,
+      title,
+      event_date: date,
+      start_hour: hour,
+      start_minute: minute,
+      info,
+    });
+    if (!created) {
+      sendJson(response, 500, { error: 'No pudimos guardar el evento.' });
+      return true;
+    }
+    sendJson(response, 201, { event: publicEvent(created, timeZone, 0) });
+    return true;
+  }
+
+  const eventSignupMatch = /^\/api\/events\/([^/]+)\/signups\/([^/]+)$/.exec(pathname);
+  if (eventSignupMatch && request.method === 'DELETE') {
+    const eventId = decodeURIComponent(eventSignupMatch[1]);
+    const signupId = decodeURIComponent(eventSignupMatch[2]);
+    const existing = await storage.getEventSignup(signupId);
+    if (!existing || existing.event_id !== eventId) {
+      sendJson(response, 404, { error: 'Esa postulación ya no existe.' });
+      return true;
+    }
+
+    // Solo el teléfono que se postuló puede quitar su postulación.
+    const ownerToken = readOwnerToken(request, url);
+    const rowOwner = existing.owner_token ?? null;
+    const ownsRow = Boolean(ownerToken && rowOwner && rowOwner === ownerToken);
+    const requestedName = normalizeName(url.searchParams.get('name'));
+    const claimsLegacy =
+      !rowOwner &&
+      requestedName.length >= 3 &&
+      requestedName === normalizeName(existing.student_name);
+    if (!ownsRow && !claimsLegacy) {
+      sendJson(response, 403, { error: 'Solo puedes quitar tu propia postulación.' });
+      return true;
+    }
+    await storage.removeEventSignup(signupId);
+    response.writeHead(204).end();
+    return true;
+  }
+
+  const eventSignupsMatch = /^\/api\/events\/([^/]+)\/signups$/.exec(pathname);
+  if (eventSignupsMatch && request.method === 'POST') {
+    const eventId = decodeURIComponent(eventSignupsMatch[1]);
+    let body;
+    try {
+      body = await readJsonBody(request);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+
+    const timeZone = await resolveTimeZone(body.tz);
+    const event = await storage.getEvent(eventId);
+    if (!event) {
+      sendJson(response, 404, { error: 'Ese evento ya no está disponible.' });
+      return true;
+    }
+
+    const studentName = cleanName(body.student_name);
+    const ownerToken = cleanOwnerToken(body.owner_token);
+    if (studentName.length < 3 || studentName.length > 60) {
+      sendJson(response, 400, { error: 'Escribe tu nombre y apellido (entre 3 y 60 letras).' });
+      return true;
+    }
+    if (eventStarted(event, timeZone)) {
+      sendJson(response, 403, {
+        error: 'Este evento ya comenzó: las postulaciones están cerradas.',
+      });
+      return true;
+    }
+
+    // Cupos libres: no se limita el número de participantes. Solo se evita que
+    // el mismo nombre quede dos veces en el mismo evento.
+    const rows = await storage.listEventSignups([eventId]);
+    if (rows.some((row) => normalizeName(row.student_name) === normalizeName(studentName))) {
+      sendJson(response, 409, { error: 'Ese nombre ya está postulado en este evento.' });
+      return true;
+    }
+
+    const signup = await storage.addEventSignup({
+      event_id: eventId,
+      student_name: studentName,
+      owner_token: ownerToken,
+    });
+    const { owner_token: _signupOwner, ...safeSignup } = signup ?? {};
+    sendJson(response, 201, { signup: { ...safeSignup, mine: true } });
+    return true;
+  }
+
+  const eventMatch = /^\/api\/events\/([^/]+)$/.exec(pathname);
+  if (eventMatch && request.method === 'DELETE') {
+    const ip = request.socket.remoteAddress ?? 'desconocido';
+    if (pinBlocked(ip)) {
+      sendJson(response, 429, {
+        error: 'Demasiados intentos con el código. Espera un minuto e inténtalo otra vez.',
+      });
+      return true;
+    }
+    if (!pinMatches(readTeacherPin(request, url))) {
+      registerPinFailure(ip);
+      sendJson(response, 403, { error: 'Código del sensei incorrecto.' });
+      return true;
+    }
+    pinAttempts.delete(ip);
+
+    const id = decodeURIComponent(eventMatch[1]);
+    const existing = await storage.getEvent(id);
+    if (!existing) {
+      sendJson(response, 404, { error: 'Ese evento ya no existe.' });
+      return true;
+    }
+    await storage.removeEvent(id);
     response.writeHead(204).end();
     return true;
   }
