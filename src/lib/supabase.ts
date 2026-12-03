@@ -32,3 +32,35 @@ export interface ClassConfirmation {
   /** El servidor lo marca cuando la confirmación se hizo desde este dispositivo. */
   mine?: boolean;
 }
+
+/** Tipos de evento que el sensei puede publicar. */
+export type EventKind = 'torneo' | 'examen' | 'convivencia';
+
+export interface DojoEvent {
+  id: string;
+  kind: EventKind;
+  /** Etiqueta lista para mostrar: Torneo, Examen de grado, Convivencia. */
+  kind_label: string;
+  title: string;
+  /** Fecha del evento en formato YYYY-MM-DD. */
+  date: string;
+  hour: number;
+  minute: number;
+  /** Instante local armado a partir de la fecha y la hora. */
+  starts_at: string;
+  info: string;
+  created_at: string;
+  /** Postulados. Cupos libres: no hay límite de participantes. */
+  signup_count: number;
+  /** El servidor lo marca cuando el evento ya comenzó. */
+  past: boolean;
+}
+
+export interface EventSignup {
+  id: string;
+  event_id: string;
+  student_name: string;
+  created_at: string;
+  /** El servidor lo marca cuando la postulación se hizo desde este dispositivo. */
+  mine?: boolean;
+}

@@ -81,3 +81,18 @@ export function initials(name: string): string {
     .map((part) => part[0]?.toUpperCase() ?? '')
     .join('');
 }
+
+/* --------------------------------- eventos --------------------------------- */
+
+/** Tipos de evento del dojo (el servidor acepta estas mismas claves). */
+export const EVENT_KINDS = [
+  { key: 'torneo', label: 'Torneo' },
+  { key: 'examen', label: 'Examen de grado' },
+  { key: 'convivencia', label: 'Convivencia' },
+] as const;
+
+/** Fecha y hora del evento, por ejemplo "sábado 20 de diciembre · 09:30". */
+export function formatEventWhen(iso: string): string {
+  const { weekday, date, time } = formatClassDate(iso);
+  return `${weekday} ${date} · ${time}`;
+}
