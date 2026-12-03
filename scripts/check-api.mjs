@@ -413,6 +413,167 @@ async function checkCutoffs() {
   }
 }
 
+/* --------------------- Escenario 6: eventos del dojo ---------------------- */
+
+/** Fecha futura en formato YYYY-MM-DD (hora local del proceso). */
+function futureDate(daysAhead) {
+  const date = new Date();
+  date.setDate(date.getDate() + daysAhead);
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+async function checkEvents() {
+  const server = await startServer(4590, { DOJO_TEACHER_PIN: 'secreto-prueba' });
+  try {
+    const { base } = server;
+    const pin = 'secreto-prueba';
+    const eventDate = futureDate(30);
+
+    // 1. Sin el código del sensei no se puede publicar.
+    const noPin = await api(base, '/api/events', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'torneo',
+        title: 'Copa Kemono',
+        date: eventDate,
+        hour: 9,
+        minute: 30,
+        info: 'Sala principal',
+      }),
+    });
+    assert.equal(noPin.status, 403, 'sin el código del sensei no se publica un evento');
+
+    // 2. El sensei publica un torneo con fecha, hora e información.
+    const created = await api(base, '/api/events', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'torneo',
+        title: 'Copa Kemono 2026',
+        date: eventDate,
+        hour: 9,
+        minute: 30,
+        info: 'Sala principal. Traer protector bucal y guantes.',
+        pin,
+        tz: TZ,
+      }),
+    });
+    assert.equal(created.status, 201, 'el sensei publica el evento con su código');
+    const event = created.body.event;
+    assert.equal(event.kind, 'torneo', 'el tipo de evento es torneo');
+    assert.equal(event.kind_label, 'Torneo', 'el evento se muestra con su etiqueta');
+    assert.equal(event.date, eventDate, 'se guarda la fecha del evento');
+    assert.equal(event.hour, 9, 'se guarda la hora del evento');
+    assert.equal(event.minute, 30, 'se guardan los minutos del evento');
+    assert.match(event.info, /protector bucal/, 'se guarda la información del evento');
+    assert.equal(event.signup_count, 0, 'el evento nuevo no tiene postulados');
+    assert.equal(event.past, false, 'el evento futuro no está pasado');
+
+    // 3. Tipos válidos y fecha pasada.
+    const badKind = await api(base, '/api/events', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'fiesta',
+        title: 'Otra cosa',
+        date: eventDate,
+        hour: 9,
+        minute: 0,
+        pin,
+      }),
+    });
+    assert.equal(badKind.status, 400, 'un tipo de evento desconocido se rechaza');
+    const pastDate = await api(base, '/api/events', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'examen',
+        title: 'Examen viejo',
+        date: '2020-01-05',
+        hour: 9,
+        minute: 0,
+        pin,
+      }),
+    });
+    assert.equal(pastDate.status, 400, 'no se publican eventos con fecha pasada');
+
+    // 4. Cupos libres: se postulan dos alumnos distintos desde teléfonos distintos.
+    const first = await api(base, `/api/events/${event.id}/signups`, {
+      method: 'POST',
+      headers: { 'x-owner-token': PHONE_A },
+      body: JSON.stringify({ student_name: 'Ana Pérez', owner_token: PHONE_A, tz: TZ }),
+    });
+    assert.equal(first.status, 201, 'el primer alumno se postula');
+    assert.equal(first.body.signup.mine, true, 'quien se postula ve la suya como propia');
+    assert.equal(
+      first.body.signup.owner_token,
+      undefined,
+      'el token del teléfono no sale del servidor',
+    );
+
+    const second = await api(base, `/api/events/${event.id}/signups`, {
+      method: 'POST',
+      headers: { 'x-owner-token': PHONE_B },
+      body: JSON.stringify({ student_name: 'Luis Gómez', owner_token: PHONE_B, tz: TZ }),
+    });
+    assert.equal(second.status, 201, 'el segundo alumno también se postula: cupos libres');
+
+    const listed = await api(base, `/api/events?tz=${encodeURIComponent(TZ)}`, {
+      headers: { 'x-owner-token': PHONE_A },
+    });
+    assert.equal(listed.status, 200, 'GET /api/events responde 200');
+    assert.equal(listed.body.events.length, 1, 'hay un evento publicado');
+    assert.equal(listed.body.events[0].signup_count, 2, 'el evento muestra dos postulados');
+    assert.equal(listed.body.signups.length, 2, 'se listan las dos postulaciones');
+    const mineRow = listed.body.signups.find((row) => row.student_name === 'Ana Pérez');
+    assert.equal(mineRow.mine, true, 'el teléfono A reconoce su postulación');
+    const otherRow = listed.body.signups.find((row) => row.student_name === 'Luis Gómez');
+    assert.equal(otherRow.mine, false, 'el teléfono A no marca como suya la de otro');
+
+    // 5. El mismo nombre no queda dos veces.
+    const repeated = await api(base, `/api/events/${event.id}/signups`, {
+      method: 'POST',
+      headers: { 'x-owner-token': PHONE_B },
+      body: JSON.stringify({ student_name: 'ana perez', owner_token: PHONE_B, tz: TZ }),
+    });
+    assert.equal(repeated.status, 409, 'el mismo nombre no se postula dos veces');
+
+    // 6. Solo el teléfono que se postuló puede quitar su postulación.
+    const foreign = await api(base, `/api/events/${event.id}/signups/${first.body.signup.id}`, {
+      method: 'DELETE',
+      headers: { 'x-owner-token': PHONE_B },
+    });
+    assert.equal(foreign.status, 403, 'nadie puede quitar la postulación de otro');
+
+    const own = await api(base, `/api/events/${event.id}/signups/${first.body.signup.id}`, {
+      method: 'DELETE',
+      headers: { 'x-owner-token': PHONE_A },
+    });
+    assert.equal(own.status, 204, 'el alumno quita su propia postulación');
+
+    const afterLeave = await api(base, `/api/events?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(afterLeave.body.events[0].signup_count, 1, 'queda un postulado');
+
+    // 7. El sensei borra el evento y con él sus postulaciones.
+    const badPin = await api(base, `/api/events/${event.id}`, {
+      method: 'DELETE',
+      headers: { 'x-teacher-pin': 'otro-codigo' },
+    });
+    assert.equal(badPin.status, 403, 'con un código incorrecto no se borra el evento');
+
+    const removed = await api(base, `/api/events/${event.id}`, {
+      method: 'DELETE',
+      headers: { 'x-teacher-pin': pin },
+    });
+    assert.equal(removed.status, 204, 'el sensei borra el evento');
+
+    const empty = await api(base, `/api/events?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(empty.body.events.length, 0, 'ya no quedan eventos');
+    assert.equal(empty.body.signups.length, 0, 'las postulaciones del evento también se borraron');
+  } finally {
+    await server.stop();
+  }
+}
+
 try {
   // Detección del aviso de tabla inexistente frente a un error de conexión.
   assert.equal(
@@ -435,6 +596,8 @@ try {
   console.log('Escenario 4 (días de clase): sin martes ni jueves; se ofrece el próximo día con clase.');
   await checkCutoffs();
   console.log('Escenario 5 (horas límite): confirmar hasta las 17:00 y cancelar hasta las 16:40.');
+  await checkEvents();
+  console.log('Escenario 6 (eventos): el sensei publica y los alumnos se postulan con cupos libres.');
   console.log('API del dojo: todas las comprobaciones pasaron.');
 } catch (error) {
   console.error('FALLO en la prueba de la API:', error.message);
