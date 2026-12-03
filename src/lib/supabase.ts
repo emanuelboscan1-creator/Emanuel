@@ -49,6 +49,8 @@ export interface DojoEvent {
   /** Instante local armado a partir de la fecha y la hora. */
   starts_at: string;
   info: string;
+  /** Foto del evento: enlace o imagen comprimida (data URL). Vacío si no tiene. */
+  image_url: string;
   created_at: string;
   /** Postulados. Cupos libres: no hay límite de participantes. */
   signup_count: number;

@@ -142,6 +142,8 @@ interface ApiEvent {
   hour: number;
   minute: number;
   info: string;
+  /** Foto del evento: enlace o imagen comprimida. */
+  image_url: string;
   created_at: string;
   signup_count: number;
   past: boolean;
@@ -156,6 +158,8 @@ export interface EventInput {
   hour: number;
   minute: number;
   info: string;
+  /** Foto del evento: enlace o imagen comprimida. Opcional. */
+  image: string;
 }
 
 /** El servidor manda la fecha y la hora; aquí se arma el instante local. */

@@ -33,6 +33,9 @@ const EVENT_KINDS = [
 const EVENT_KIND_KEYS = EVENT_KINDS.map((row) => row.key);
 const EVENT_TITLE_MAX = 80;
 const EVENT_INFO_MAX = 600;
+/** Foto del evento: data URL comprimida o enlace corto. */
+const EVENT_IMAGE_MAX = 900 * 1024;
+const EVENT_BODY_MAX = EVENT_IMAGE_MAX + 16 * 1024;
 /**
  * Código del sensei para publicar o borrar eventos.
  * Se puede cambiar sin tocar el código con la variable DOJO_TEACHER_PIN.
@@ -202,6 +205,23 @@ function eventStarted(event, timeZone) {
 }
 
 /** Forma pública de un evento (sin datos internos) con su número de postulados. */
+/**
+ * Foto del evento: acepta una imagen comprimida (data URL) o un enlace https.
+ * Devuelve { value } o { error } con un mensaje para el sensei.
+ */
+function readEventImage(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return { value: '' };
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(raw)) {
+    if (raw.length > EVENT_IMAGE_MAX) {
+      return { error: 'La foto es muy grande. Elige una imagen más pequeña.' };
+    }
+    return { value: raw };
+  }
+  if (/^https?:\/\/\S+$/i.test(raw) && raw.length <= 500) return { value: raw };
+  return { error: 'La foto debe ser una imagen o un enlace que empiece con https://' };
+}
+
 function publicEvent(event, timeZone, signupCount) {
   return {
     id: event.id,
@@ -212,6 +232,7 @@ function publicEvent(event, timeZone, signupCount) {
     hour: Number(event.start_hour),
     minute: Number(event.start_minute),
     info: event.info ?? '',
+    image_url: event.image_url ?? '',
     created_at: event.created_at,
     signup_count: signupCount,
     past: eventStarted(event, timeZone),
@@ -383,12 +404,12 @@ function sendJson(response, status, payload) {
   response.end(body);
 }
 
-async function readJsonBody(request) {
+async function readJsonBody(request, maxBytes = 16 * 1024) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 16 * 1024) throw new Error('payload demasiado grande');
+    if (size > maxBytes) throw new Error('payload demasiado grande');
     chunks.push(chunk);
   }
   if (chunks.length === 0) return {};
@@ -577,7 +598,7 @@ async function handleApi(request, response, url) {
   if (pathname === '/api/events' && request.method === 'POST') {
     let body;
     try {
-      body = await readJsonBody(request);
+      body = await readJsonBody(request, EVENT_BODY_MAX);
     } catch (error) {
       sendJson(response, 400, { error: error.message });
       return true;
@@ -604,6 +625,12 @@ async function handleApi(request, response, url) {
     const hour = readClock(body.hour, 23);
     const minute = readClock(body.minute, 59);
     const info = String(body.info ?? '').trim().slice(0, EVENT_INFO_MAX);
+    const image = readEventImage(body.image);
+
+    if (image.error) {
+      sendJson(response, 400, { error: image.error });
+      return true;
+    }
 
     if (!EVENT_KIND_KEYS.includes(kind)) {
       sendJson(response, 400, { error: 'Elige el tipo de evento.' });
@@ -633,6 +660,7 @@ async function handleApi(request, response, url) {
       start_hour: hour,
       start_minute: minute,
       info,
+      image_url: image.value,
     });
     if (!created) {
       sendJson(response, 500, { error: 'No pudimos guardar el evento.' });
