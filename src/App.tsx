@@ -95,6 +95,14 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    const syncTabWithHash = () => {
+      setTab(window.location.hash === '#eventos' ? 'events' : 'classes');
+    };
+    window.addEventListener('hashchange', syncTabWithHash);
+    return () => window.removeEventListener('hashchange', syncTabWithHash);
+  }, []);
+
   // Eventos: torneos, exámenes de grado y convivencias.
   const [events, setEvents] = useState<DojoEvent[]>([]);
   const [eventSignups, setEventSignups] = useState<EventSignup[]>([]);
@@ -537,6 +545,27 @@ export default function App() {
           </>
         )}
 
+        {tab === 'events' && loading && (
+          <div className="flex items-center justify-center gap-3 py-20 text-ink-400">
+            <Loader2 className="h-6 w-6 animate-spin text-gold-500" />
+            Cargando eventos…
+          </div>
+        )}
+
+        {tab === 'events' && !loading && loadError && (
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-gold-500/30 bg-ink-900/70 px-6 py-12 text-center">
+            <CircleAlert className="h-8 w-8 text-gold-500" />
+            <p className="text-sm text-ink-300">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="rounded-lg bg-gradient-to-r from-gold-600 to-gold-400 px-4 py-2 text-sm font-bold uppercase tracking-wider text-ink-950 transition hover:brightness-110"
+            >
+              Reintentar
+            </button>
+          </div>
+        )}
+
         {!loading && !loadError && tab === 'events' && (
           <section className="space-y-4">
             <div className="flex items-center gap-3">
@@ -612,7 +641,7 @@ export default function App() {
           </section>
         )}
 
-        {!loading && !loadError && (
+        {!loading && !loadError && tab === 'classes' && (
           <InstructorPanel
             classes={classes}
             confirmations={confirmations}
