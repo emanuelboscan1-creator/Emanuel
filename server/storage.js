@@ -119,7 +119,9 @@ function createSupabaseBackend({ url, key }) {
       await call(`${CONFIRMATIONS_TABLE}?select=id,owner_token&limit=1`);
       await call(`${SETTINGS_TABLE}?select=key&limit=1`);
       // Los eventos también: si faltan, ensureSchema los crea al arrancar.
-      await call(`${EVENTS_TABLE}?select=id&limit=1`);
+      // Pedimos image_url a propósito: si la tabla existe pero es de una versión
+      // anterior sin la foto, el error 42703 dispara la migración que la agrega.
+      await call(`${EVENTS_TABLE}?select=id,image_url&limit=1`);
       await call(`${SIGNUPS_TABLE}?select=id&limit=1`);
       await runOneTimeCleanup();
     },
