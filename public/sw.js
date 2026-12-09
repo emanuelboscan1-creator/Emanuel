@@ -2,7 +2,7 @@
    - Navegación: red primero (sin caché HTTP), con respaldo en el shell guardado.
    - Archivos con hash y recursos propios: caché primero, actualizando en segundo plano.
    - Peticiones a Supabase u otros dominios: siempre a la red (datos siempre frescos). */
-const CACHE = 'dojo-kemono-v5';
+const CACHE = 'dojo-kemono-v6';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/logo-dojo.png'];
 
 self.addEventListener('install', (event) => {
