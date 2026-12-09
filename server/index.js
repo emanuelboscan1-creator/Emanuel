@@ -447,6 +447,20 @@ function cleanName(value) {
   return String(value ?? '').trim().replace(/\s+/g, ' ');
 }
 
+/**
+ * Dos nombres son de la misma persona si uno contiene al otro o empiezan igual:
+ * así "Ema" encuentra la cuenta "Emanuel Boscan" y el círculo muestra su foto.
+ */
+function namesRelated(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.includes(b) || b.includes(a)) return true;
+  const firstA = a.split(' ')[0];
+  const firstB = b.split(' ')[0];
+  if (!firstA || !firstB) return false;
+  return firstA.startsWith(firstB) || firstB.startsWith(firstA);
+}
+
 /** Identificador del teléfono que confirma: solo ese teléfono puede cancelar. */
 function cleanOwnerToken(value) {
   const token = String(value ?? '').trim();
@@ -741,10 +755,17 @@ async function handleApi(request, response, url) {
       viewer = null;
     }
     const viewerName = normalizeName(viewer?.name ?? '');
-    if (viewer && viewerName) {
+    if (viewer && (viewerName || ownerToken)) {
       for (const row of rows) {
         if (row.user_id) continue;
-        if (normalizeName(row.student_name) !== viewerName) continue;
+        const rowName = normalizeName(row.student_name);
+        const sameName = Boolean(viewerName) && rowName === viewerName;
+        // Confirmaciones hechas en este mismo teléfono: se vinculan aunque el
+        // nombre se haya escrito más corto, para que salga la foto de la cuenta.
+        const samePhone =
+          Boolean(ownerToken && row.owner_token && row.owner_token === ownerToken) &&
+          namesRelated(rowName, viewerName);
+        if (!sameName && !samePhone) continue;
         row.user_id = viewer.id;
         try {
           await storage.attachConfirmationUser(row.id, viewer.id);
