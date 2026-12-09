@@ -18,6 +18,8 @@ import DojoEmblem from '@/components/DojoEmblem';
 import EventCard from '@/components/EventCard';
 import EventFormModal from '@/components/EventFormModal';
 import EventSignupModal from '@/components/EventSignupModal';
+import PersonProfileModal from '@/components/PersonProfileModal';
+import PhotoLightbox from '@/components/PhotoLightbox';
 import {
   fetchAccount,
   loadGoogleConfig,
@@ -48,11 +50,13 @@ import {
   loadClasses,
   loadConfirmations,
   loadEvents,
+  loadPersonProfile,
   removeConfirmation,
   removeEvent,
   removeEventSignup,
   subscribeUpdates,
   type EventInput,
+  type PublicProfile,
 } from '@/lib/store';
 
 const MY_NAME_KEY = 'dojo_my_name';
@@ -178,6 +182,45 @@ export default function App() {
   const [accountModal, setAccountModal] = useState<'register' | 'login' | 'edit' | null>(null);
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
+
+  // Perfil de un compañero y su foto en grande: se abren al tocar una
+  // confirmación de la lista de cada clase.
+  const [personTarget, setPersonTarget] = useState<{
+    name: string;
+    classLabel: string;
+    userId: string | null;
+  } | null>(null);
+  const [personProfile, setPersonProfile] = useState<PublicProfile | null>(null);
+  const [personLoading, setPersonLoading] = useState(false);
+  const [personError, setPersonError] = useState<string | null>(null);
+  const [photoTarget, setPhotoTarget] = useState<{ src: string; alt: string } | null>(null);
+
+  /** Abre el perfil del alumno que aparece confirmado en una clase. */
+  function openPerson(confirmation: ClassConfirmation) {
+    const dojoClass = classes.find((row) => row.id === confirmation.class_id);
+    setPersonTarget({
+      name: confirmation.student_name,
+      classLabel: dojoClass
+        ? `${classDisplayName(dojoClass)} · ${classHourRange(dojoClass.starts_at)}`
+        : '',
+      userId: confirmation.user_id ?? null,
+    });
+    setPersonProfile(null);
+    setPersonError(null);
+    setPersonLoading(false);
+    if (!confirmation.user_id) return;
+    setPersonLoading(true);
+    void loadPersonProfile(confirmation.user_id)
+      .then((person) => setPersonProfile(person))
+      .catch(() => setPersonError('No pudimos cargar este perfil. Inténtalo de nuevo.'))
+      .finally(() => setPersonLoading(false));
+  }
+
+  /** Muestra una foto de perfil a pantalla completa. */
+  function openPhoto(name: string, src: string) {
+    if (!src) return;
+    setPhotoTarget({ src, alt: `Foto de perfil de ${name}` });
+  }
 
   // Mantiene al día los cierres (17:00 para confirmar, 16:40 para cancelar).
   useEffect(() => {
@@ -717,6 +760,8 @@ export default function App() {
                         setModalOpen(true);
                       }}
                       onCancel={handleCancel}
+                      onOpenPerson={openPerson}
+                      onOpenPhoto={(c) => openPhoto(c.student_name, c.avatar ?? '')}
                       busy={cardBusy}
                     />
                   ))}
@@ -874,6 +919,32 @@ export default function App() {
             setSignupTarget(null);
             setEventError(null);
           }}
+        />
+      )}
+
+      {personTarget && (
+        <PersonProfileModal
+          person={personProfile}
+          loading={personLoading}
+          error={personError}
+          fallbackName={personTarget.name}
+          classLabel={personTarget.classLabel}
+          onOpenPhoto={() => {
+            if (personProfile) openPhoto(personProfile.name, personProfile.avatar);
+          }}
+          onClose={() => {
+            setPersonTarget(null);
+            setPersonProfile(null);
+            setPersonError(null);
+          }}
+        />
+      )}
+
+      {photoTarget && (
+        <PhotoLightbox
+          src={photoTarget.src}
+          alt={photoTarget.alt}
+          onClose={() => setPhotoTarget(null)}
         />
       )}
 
