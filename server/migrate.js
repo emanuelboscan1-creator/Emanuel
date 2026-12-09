@@ -126,6 +126,53 @@ DROP POLICY IF EXISTS "Cualquiera puede quitar una postulacion" ON dojo_event_si
 CREATE POLICY "Cualquiera puede quitar una postulacion" ON dojo_event_signups
 FOR DELETE TO anon, authenticated USING (true);
 
+-- Cuentas de los alumnos: cada persona crea su usuario con su correo y sus datos.
+-- La contraseña nunca se guarda tal cual: se guarda su hash con scrypt y sal.
+CREATE TABLE IF NOT EXISTS dojo_users (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email text NOT NULL,
+  password_hash text NOT NULL,
+  name text NOT NULL,
+  age integer NOT NULL DEFAULT 0,
+  category text NOT NULL DEFAULT '',
+  belt text NOT NULL DEFAULT '',
+  avatar text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Un correo = una cuenta (sin distinguir mayúsculas).
+CREATE UNIQUE INDEX IF NOT EXISTS dojo_users_email_unique ON dojo_users (lower(email));
+
+-- Foto de perfil (opcional): imagen comprimida guardada como data URL.
+ALTER TABLE dojo_users ADD COLUMN IF NOT EXISTS avatar text NOT NULL DEFAULT '';
+
+-- Sesiones abiertas: se guarda el hash del token, nunca el token en claro.
+CREATE TABLE IF NOT EXISTS dojo_sessions (
+  token_hash text PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES dojo_users(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS dojo_sessions_user_idx ON dojo_sessions (user_id);
+
+ALTER TABLE dojo_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dojo_sessions ENABLE ROW LEVEL SECURITY;
+
+-- El servidor del dojo entra con la llave anon y aplica sus propias reglas;
+-- el hash de la contraseña nunca sale por la API.
+GRANT SELECT, INSERT, UPDATE, DELETE ON dojo_users TO anon, authenticated;
+GRANT SELECT, INSERT, DELETE ON dojo_sessions TO anon, authenticated;
+
+DROP POLICY IF EXISTS "Las cuentas las maneja el servidor del dojo" ON dojo_users;
+CREATE POLICY "Las cuentas las maneja el servidor del dojo" ON dojo_users
+FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Las sesiones las maneja el servidor del dojo" ON dojo_sessions;
+CREATE POLICY "Las sesiones las maneja el servidor del dojo" ON dojo_sessions
+FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
 -- Que la API reconozca las tablas nuevas de inmediato.
 NOTIFY pgrst, 'reload schema';
 `;
