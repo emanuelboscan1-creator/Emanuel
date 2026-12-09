@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
+  Camera,
   CircleAlert,
   Clock,
   Loader2,
@@ -32,6 +33,7 @@ import {
   type AccountUser,
 } from '@/lib/account';
 import InstallAppButton from '@/components/InstallAppButton';
+import { compressImage } from '@/lib/image';
 import InstructorPanel from '@/components/InstructorPanel';
 import { APP_VERSION } from '@/lib/version';
 import type { ClassConfirmation, DojoClass, DojoEvent, EventSignup } from '@/lib/supabase';
@@ -184,6 +186,31 @@ export default function App() {
   const [accountModal, setAccountModal] = useState<'register' | 'login' | 'edit' | null>(null);
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
+
+  // Cambiar la foto de perfil desde el saludo "Ossu" o desde el bloque donde se
+  // cancela la asistencia: la foto es un botón que abre el selector de imagen.
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openPhotoPicker = () => {
+    if (!account) {
+      setToast('Entra a tu cuenta para cambiar tu foto de perfil.');
+      setAccountModal('login');
+      return;
+    }
+    photoInputRef.current?.click();
+  };
+
+  const changeMyPhoto = async (file: File) => {
+    if (!account) return;
+    try {
+      const avatar = await compressImage(file, { maxSide: 640, maxBytes: 300 * 1024 });
+      const user = await updateAccount({ avatar });
+      setAccount(user);
+      setToast('Foto de perfil actualizada.');
+    } catch (error) {
+      setToast(error instanceof Error && error.message ? error.message : 'No pudimos cambiar tu foto.');
+    }
+  };
 
   // Perfil de un compañero y su foto en grande: se abren al tocar una
   // confirmación de la lista de cada clase.
@@ -705,15 +732,38 @@ export default function App() {
 
         {myName && (
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-gold-500/30 bg-ink-900/50 px-4 py-3 text-sm text-ink-200">
-            {account?.avatar ? (
-              <img
-                src={account.avatar}
-                alt=""
-                className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-gold-500/50"
-              />
-            ) : (
-              <Users className="h-4 w-4 text-gold-400" />
-            )}
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              aria-label="Elegir mi foto de perfil"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) void changeMyPhoto(file);
+              }}
+            />
+            <button
+              type="button"
+              onClick={openPhotoPicker}
+              aria-label="Cambiar mi foto de perfil"
+              title="Cambiar mi foto de perfil"
+              className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gold-500/50 bg-gold-500/15 text-gold-300 transition hover:border-gold-300 hover:brightness-110"
+            >
+              {account?.avatar ? (
+                <img
+                  src={account.avatar}
+                  alt=""
+                  className="h-full w-full rounded-full object-cover"
+                />
+              ) : (
+                <Users className="h-4 w-4 text-gold-400" />
+              )}
+              <span className="absolute -bottom-1 -right-1 rounded-full bg-ink-950 p-0.5 ring-1 ring-gold-500/60">
+                <Camera className="h-3 w-3 text-gold-300" />
+              </span>
+            </button>
             <span>
               Ossu, <strong className="font-semibold text-gold-200">{myName}</strong>. Elige tu clase
               por horario y confirma tu lugar.
