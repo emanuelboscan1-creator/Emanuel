@@ -705,7 +705,15 @@ export default function App() {
 
         {myName && (
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-gold-500/30 bg-ink-900/50 px-4 py-3 text-sm text-ink-200">
-            <Users className="h-4 w-4 text-gold-400" />
+            {account?.avatar ? (
+              <img
+                src={account.avatar}
+                alt=""
+                className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-gold-500/50"
+              />
+            ) : (
+              <Users className="h-4 w-4 text-gold-400" />
+            )}
             <span>
               Ossu, <strong className="font-semibold text-gold-200">{myName}</strong>. Elige tu clase
               por horario y confirma tu lugar.
@@ -773,6 +781,7 @@ export default function App() {
                       dojoClass={dojoClass}
                       confirmations={confirmations.filter((c) => c.class_id === dojoClass.id)}
                       myName={myName}
+                      myAvatar={account?.avatar ?? null}
                       closed={isConfirmationClosed(dojoClass.starts_at, now)}
                       cancelClosed={isCancellationClosed(dojoClass.starts_at, now)}
                       onConfirm={(c) => {
