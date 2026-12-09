@@ -16,7 +16,10 @@ import { ensureSchema, isMissingTableError } from './migrate.js';
  * addConfirmation({ class_id, student_name, owner_token }), removeConfirmation(id),
  * listEvents(), getEvent(id), addEvent({...}), removeEvent(id),
  * listEventSignups(eventIds), getEventSignup(id),
- * addEventSignup({ event_id, student_name, owner_token }), removeEventSignup(id).
+ * addEventSignup({ event_id, student_name, owner_token }), removeEventSignup(id),
+ * findUserByEmail(email), getUser(id), createUser({...}), updateUser(id, fields),
+ * createSession({ token_hash, user_id, expires_at }), getSession(token_hash),
+ * deleteSession(token_hash).
  */
 
 const CONFIRMATIONS_TABLE = 'dojo_confirmations';
@@ -28,6 +31,10 @@ const SELECT_COLUMNS = 'select=id,class_id,student_name,created_at,owner_token';
 const EVENT_COLUMNS =
   'select=id,kind,title,event_date,start_hour,start_minute,info,image_url,created_at';
 const SIGNUP_COLUMNS = 'select=id,event_id,student_name,created_at,owner_token';
+const USERS_TABLE = 'dojo_users';
+const SESSIONS_TABLE = 'dojo_sessions';
+const USER_COLUMNS = 'select=id,email,password_hash,name,age,category,belt,avatar,created_at';
+const SESSION_COLUMNS = 'select=token_hash,user_id,expires_at';
 
 // Limpieza pedida por el sensei: borra las confirmaciones de prueba del 2 de
 // diciembre y deja la lista en cero. El corte es fijo, así que nunca puede
@@ -123,6 +130,10 @@ function createSupabaseBackend({ url, key }) {
       // anterior sin la foto, el error 42703 dispara la migración que la agrega.
       await call(`${EVENTS_TABLE}?select=id,image_url&limit=1`);
       await call(`${SIGNUPS_TABLE}?select=id&limit=1`);
+      // Cuentas de los alumnos: pedimos avatar a propósito para que una tabla
+      // creada por una versión anterior se complete con la migración.
+      await call(`${USERS_TABLE}?select=id,avatar&limit=1`);
+      await call(`${SESSIONS_TABLE}?select=token_hash&limit=1`);
       await runOneTimeCleanup();
     },
 
@@ -241,6 +252,72 @@ function createSupabaseBackend({ url, key }) {
       });
       return rows?.[0] ?? null;
     },
+
+    /* --------------------------- cuentas de alumnos --------------------------- */
+
+    async findUserByEmail(email) {
+      const rows = await call(
+        `${USERS_TABLE}?${USER_COLUMNS}&email=eq.${encodeURIComponent(String(email).toLowerCase())}`,
+      );
+      return rows?.[0] ?? null;
+    },
+
+    async getUser(id) {
+      const rows = await call(`${USERS_TABLE}?${USER_COLUMNS}&id=eq.${encodeURIComponent(id)}`);
+      return rows?.[0] ?? null;
+    },
+
+    async createUser({ email, password_hash, name, age, category, belt, avatar }) {
+      const rows = await call(USERS_TABLE, {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([
+          {
+            email: String(email).toLowerCase(),
+            password_hash,
+            name,
+            age,
+            category,
+            belt,
+            avatar: avatar ?? '',
+          },
+        ]),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async updateUser(id, fields) {
+      const rows = await call(`${USERS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ ...fields, updated_at: new Date().toISOString() }),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async createSession({ token_hash, user_id, expires_at }) {
+      await call(SESSIONS_TABLE, {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify([{ token_hash, user_id, expires_at }]),
+      });
+      return { token_hash, user_id, expires_at };
+    },
+
+    async getSession(token_hash) {
+      const rows = await call(
+        `${SESSIONS_TABLE}?${SESSION_COLUMNS}&token_hash=eq.${encodeURIComponent(token_hash)}`,
+      );
+      return rows?.[0] ?? null;
+    },
+
+    async deleteSession(token_hash) {
+      await call(`${SESSIONS_TABLE}?token_hash=eq.${encodeURIComponent(token_hash)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' },
+      });
+      return null;
+    },
   };
 }
 
@@ -248,7 +325,14 @@ function createSupabaseBackend({ url, key }) {
 
 function createFileBackend() {
   let dataDir = null;
-  let store = { timeZone: null, confirmations: [], events: [], eventSignups: [] };
+  let store = {
+    timeZone: null,
+    confirmations: [],
+    events: [],
+    eventSignups: [],
+    users: [],
+    sessions: [],
+  };
   let writeChain = Promise.resolve();
 
   async function ensureWritable(dir) {
@@ -286,6 +370,8 @@ function createFileBackend() {
         confirmations: Array.isArray(parsed.confirmations) ? parsed.confirmations : [],
         events: Array.isArray(parsed.events) ? parsed.events : [],
         eventSignups: Array.isArray(parsed.eventSignups) ? parsed.eventSignups : [],
+        users: Array.isArray(parsed.users) ? parsed.users : [],
+        sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
       };
     } catch (error) {
       if (error.code !== 'ENOENT') {
@@ -432,6 +518,63 @@ function createFileBackend() {
       await persist();
       return removed;
     },
+
+    /* --------------------------- cuentas de alumnos --------------------------- */
+
+    async findUserByEmail(email) {
+      const wanted = String(email).toLowerCase();
+      return store.users.find((row) => row.email === wanted) ?? null;
+    },
+
+    async getUser(id) {
+      return store.users.find((row) => row.id === id) ?? null;
+    },
+
+    async createUser({ email, password_hash, name, age, category, belt, avatar }) {
+      const user = {
+        id: crypto.randomUUID(),
+        email: String(email).toLowerCase(),
+        password_hash,
+        name,
+        age,
+        category,
+        belt,
+        avatar: avatar ?? '',
+        created_at: new Date().toISOString(),
+      };
+      store.users.push(user);
+      await persist();
+      return user;
+    },
+
+    async updateUser(id, fields) {
+      const user = store.users.find((row) => row.id === id);
+      if (!user) return null;
+      Object.assign(user, fields, { updated_at: new Date().toISOString() });
+      await persist();
+      return user;
+    },
+
+    async createSession({ token_hash, user_id, expires_at }) {
+      // Limpiamos las sesiones vencidas para que el archivo no crezca sin fin.
+      const now = Date.now();
+      store.sessions = store.sessions.filter(
+        (row) => new Date(row.expires_at).getTime() > now,
+      );
+      store.sessions.push({ token_hash, user_id, expires_at, created_at: new Date().toISOString() });
+      await persist();
+      return { token_hash, user_id, expires_at };
+    },
+
+    async getSession(token_hash) {
+      return store.sessions.find((row) => row.token_hash === token_hash) ?? null;
+    },
+
+    async deleteSession(token_hash) {
+      store.sessions = store.sessions.filter((row) => row.token_hash !== token_hash);
+      await persist();
+      return null;
+    },
   };
 }
 
@@ -519,5 +662,12 @@ export function createStorage() {
     getEventSignup: (id) => active.getEventSignup(id),
     addEventSignup: (row) => active.addEventSignup(row),
     removeEventSignup: (id) => active.removeEventSignup(id),
+    findUserByEmail: (email) => active.findUserByEmail(email),
+    getUser: (id) => active.getUser(id),
+    createUser: (row) => active.createUser(row),
+    updateUser: (id, fields) => active.updateUser(id, fields),
+    createSession: (row) => active.createSession(row),
+    getSession: (tokenHash) => active.getSession(tokenHash),
+    deleteSession: (tokenHash) => active.deleteSession(tokenHash),
   };
 }
