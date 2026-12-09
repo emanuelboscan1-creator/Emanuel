@@ -633,6 +633,177 @@ async function checkEvents() {
   }
 }
 
+/* ------------------- Escenario 7: cuentas de los alumnos ------------------- */
+
+async function checkAccounts() {
+  const server = await startServer(4589, {});
+  try {
+    const { base } = server;
+    const tinyAvatar =
+      'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABmX/9k=';
+
+    // 1. Sin sesión no hay perfil.
+    const anonymous = await api(base, '/api/account');
+    assert.equal(anonymous.status, 401, 'sin sesión el perfil responde 401');
+
+    // 2. Las opciones del formulario salen del servidor.
+    const options = await api(base, '/api/account/options');
+    assert.equal(options.status, 200, 'las opciones del formulario están disponibles');
+    assert.ok(options.body.categories.includes('Niños'), 'se ofrecen las categorías del dojo');
+    assert.ok(options.body.belts.includes('Negro'), 'se ofrecen los cinturones');
+
+    // 3. Datos inválidos: se explican y no se crea nada.
+    const badEmail = await api(base, '/api/account/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: 'sin-arroba',
+        password: 'clave-segura',
+        name: 'Ana',
+        age: 12,
+        category: 'Niños',
+        belt: 'Blanco',
+      }),
+    });
+    assert.equal(badEmail.status, 400, 'un correo inválido se rechaza');
+
+    const shortPassword = await api(base, '/api/account/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: 'ana@dojo.test',
+        password: '123',
+        name: 'Ana',
+        age: 12,
+        category: 'Niños',
+        belt: 'Blanco',
+      }),
+    });
+    assert.equal(shortPassword.status, 400, 'una contraseña corta se rechaza');
+
+    const badAge = await api(base, '/api/account/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: 'ana@dojo.test',
+        password: 'clave-segura',
+        name: 'Ana',
+        age: 250,
+        category: 'Niños',
+        belt: 'Blanco',
+      }),
+    });
+    assert.equal(badAge.status, 400, 'una edad imposible se rechaza');
+
+    // 4. Cuenta nueva con todos los datos del perfil.
+    const created = await api(base, '/api/account/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: 'Ana.Perez@Dojo.test',
+        password: 'clave-segura',
+        name: 'Ana Pérez',
+        age: 12,
+        category: 'Niños',
+        belt: 'Amarillo',
+        avatar: tinyAvatar,
+      }),
+    });
+    assert.equal(created.status, 201, 'se crea la cuenta');
+    assert.equal(created.body.user.email, 'ana.perez@dojo.test', 'el correo se guarda en minúsculas');
+    assert.equal(created.body.user.name, 'Ana Pérez', 'se guarda el nombre');
+    assert.equal(created.body.user.age, 12, 'se guarda la edad');
+    assert.equal(created.body.user.category, 'Niños', 'se guarda la categoría');
+    assert.equal(created.body.user.belt, 'Amarillo', 'se guarda el cinturón');
+    assert.equal(created.body.user.avatar, tinyAvatar, 'se guarda la foto de perfil');
+    assert.equal(created.body.user.password, undefined, 'la contraseña no vuelve al teléfono');
+    assert.equal(created.body.user.password_hash, undefined, 'el hash tampoco vuelve');
+    assert.match(created.body.token, /^[a-f0-9]{64}$/i, 'la cuenta devuelve su token de sesión');
+
+    // 5. El mismo correo no se puede repetir.
+    const duplicate = await api(base, '/api/account/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: 'ana.perez@dojo.test',
+        password: 'otra-clave',
+        name: 'Otra Ana',
+        age: 30,
+        category: 'Adultos',
+        belt: 'Negro',
+      }),
+    });
+    assert.equal(duplicate.status, 409, 'un correo ya registrado responde 409');
+
+    // 6. Con el token del teléfono se recupera el mismo perfil.
+    const profile = await api(base, '/api/account', {
+      headers: { 'x-user-token': created.body.token },
+    });
+    assert.equal(profile.status, 200, 'con sesión se ve el perfil');
+    assert.equal(profile.body.user.id, created.body.user.id, 'es la misma cuenta');
+
+    // 7. Entrar: contraseña incorrecta y luego la correcta.
+    const wrong = await api(base, '/api/account/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'ana.perez@dojo.test', password: 'no-es-la-clave' }),
+    });
+    assert.equal(wrong.status, 401, 'con la contraseña equivocada no se entra');
+
+    const login = await api(base, '/api/account/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'ANA.PEREZ@dojo.test', password: 'clave-segura' }),
+    });
+    assert.equal(login.status, 200, 'con la contraseña correcta se entra');
+    assert.equal(login.body.user.id, created.body.user.id, 'entra en la misma cuenta');
+
+    // 8. Cambiar los datos del perfil y la contraseña.
+    const updated = await api(base, '/api/account', {
+      method: 'PATCH',
+      headers: { 'x-user-token': login.body.token },
+      body: JSON.stringify({
+        name: 'Ana Pérez Rojas',
+        age: 13,
+        category: 'Juveniles',
+        belt: 'Naranja',
+        password: 'clave-nueva-2026',
+      }),
+    });
+    assert.equal(updated.status, 200, 'se actualiza el perfil');
+    assert.equal(updated.body.user.name, 'Ana Pérez Rojas', 'cambia el nombre');
+    assert.equal(updated.body.user.age, 13, 'cambia la edad');
+    assert.equal(updated.body.user.category, 'Juveniles', 'cambia la categoría');
+    assert.equal(updated.body.user.belt, 'Naranja', 'cambia el cinturón');
+    assert.equal(updated.body.user.avatar, tinyAvatar, 'la foto sigue ahí si no se cambia');
+
+    const oldPassword = await api(base, '/api/account/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'ana.perez@dojo.test', password: 'clave-segura' }),
+    });
+    assert.equal(oldPassword.status, 401, 'la contraseña anterior ya no sirve');
+
+    const newPassword = await api(base, '/api/account/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'ana.perez@dojo.test', password: 'clave-nueva-2026' }),
+    });
+    assert.equal(newPassword.status, 200, 'la contraseña nueva sí sirve');
+
+    // 9. Cerrar sesión en el teléfono.
+    const logout = await api(base, '/api/account/logout', {
+      method: 'POST',
+      headers: { 'x-user-token': newPassword.body.token },
+    });
+    assert.equal(logout.status, 204, 'se cierra la sesión');
+
+    const afterLogout = await api(base, '/api/account', {
+      headers: { 'x-user-token': newPassword.body.token },
+    });
+    assert.equal(afterLogout.status, 401, 'el token cerrado ya no da acceso');
+
+    // 10. La otra sesión (otro teléfono) sigue abierta.
+    const otherPhone = await api(base, '/api/account', {
+      headers: { 'x-user-token': created.body.token },
+    });
+    assert.equal(otherPhone.status, 200, 'cerrar sesión en un teléfono no cierra los demás');
+  } finally {
+    await server.stop();
+  }
+}
+
 try {
   // Detección del aviso de tabla inexistente frente a un error de conexión.
   assert.equal(
@@ -657,6 +828,8 @@ try {
   console.log('Escenario 5 (horas límite): confirmar hasta las 17:00 y cancelar hasta las 16:40.');
   await checkEvents();
   console.log('Escenario 6 (eventos): el sensei publica y los alumnos se postulan con cupos libres.');
+  await checkAccounts();
+  console.log('Escenario 7 (cuentas): correo, nombre, edad, categoría, cinturón y foto de perfil.');
   console.log('API del dojo: todas las comprobaciones pasaron.');
 } catch (error) {
   console.error('FALLO en la prueba de la API:', error.message);
