@@ -1,6 +1,7 @@
-import { Camera, CheckCircle2, Clock, Lock, MapPin, User, Users } from 'lucide-react';
+import { CheckCircle2, Clock, Lock, MapPin, User, Users, X } from 'lucide-react';
 import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
 import {
+  CANCEL_CUTOFF_LABEL,
   CONFIRM_CUTOFF_LABEL,
   classDisplayName,
   classHourRange,
@@ -21,8 +22,10 @@ interface ClassCardProps {
   onOpenPerson: (confirmation: ClassConfirmation) => void;
   /** Ver la foto de perfil en grande. */
   onOpenPhoto: (confirmation: ClassConfirmation) => void;
-  /** Cambiar mi propia foto de perfil desde mi confirmación. */
-  onEditPhoto?: () => void;
+  /** Cancelar mi propia asistencia (solo la mía). */
+  onCancel: (confirmation: ClassConfirmation) => void;
+  /** ¿Ya pasó la hora límite para cancelar (16:40 del día de la clase)? */
+  cancelClosed: boolean;
   busy: boolean;
 }
 
@@ -35,7 +38,8 @@ export default function ClassCard({
   onConfirm,
   onOpenPerson,
   onOpenPhoto,
-  onEditPhoto,
+  onCancel,
+  cancelClosed,
   busy,
 }: ClassCardProps) {
   const { weekday, date } = formatClassDate(dojoClass.starts_at);
@@ -52,8 +56,6 @@ export default function ClassCard({
           (c) => c.student_name.trim().toLowerCase() === myName.trim().toLowerCase(),
         )
       : undefined);
-  // Foto propia: la de la confirmación o, si aún no está vinculada, la de mi cuenta.
-  const myPhoto = myConfirmation?.avatar || myAvatar || '';
   const spotsLeft = Math.max(dojoClass.max_capacity - taken, 0);
   const pct = Math.min(100, Math.round((taken / Math.max(dojoClass.max_capacity, 1)) * 100));
 
@@ -190,28 +192,30 @@ export default function ClassCard({
           {myConfirmation ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gold-500/40 bg-gold-500/10 px-4 py-3">
               <span className="inline-flex min-w-0 flex-wrap items-center gap-2 text-sm font-semibold text-gold-200">
-                <button
-                  type="button"
-                  onClick={() => onEditPhoto?.()}
-                  aria-label="Cambiar mi foto desde mi confirmación"
-                  title="Cambiar mi foto desde mi confirmación"
-                  className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gold-400 text-[11px] font-bold text-ink-950 ring-1 ring-gold-500/60 transition hover:brightness-110"
-                >
-                  {myPhoto ? (
-                    <img src={myPhoto} alt="" className="h-full w-full rounded-full object-cover" />
-                  ) : (
-                    initials(myConfirmation.student_name)
-                  )}
-                  <span className="absolute -bottom-1 -right-1 rounded-full bg-ink-950 p-0.5 ring-1 ring-gold-500/60">
-                    <Camera className="h-2.5 w-2.5 text-gold-300" />
-                  </span>
-                </button>
-                <span className="max-w-[11rem] truncate">{myConfirmation.student_name}</span>
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-gold-400" />
+                <span className="max-w-[11rem] truncate">{myConfirmation.student_name}</span>
                 <span className="rounded-full bg-ink-950/70 px-2 py-0.5 text-[11px] font-bold tabular-nums text-gold-300">
                   a las {formatConfirmationTime(myConfirmation.created_at)}
                 </span>
               </span>
+
+              {cancelClosed ? (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+                  <Lock className="h-3.5 w-3.5 text-gold-500/70" />
+                  Cancelar cerró a las {CANCEL_CUTOFF_LABEL}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onCancel(myConfirmation)}
+                  aria-label="Cancelar mi asistencia"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-vermilion-600/60 bg-vermilion-600/15 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-vermilion-300 transition hover:bg-vermilion-600/25 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cancelar mi asistencia
+                </button>
+              )}
             </div>
           ) : closed ? (
             <div className="flex items-center gap-2 rounded-xl border border-ink-800 bg-ink-950/60 px-4 py-3 text-sm text-ink-400">
