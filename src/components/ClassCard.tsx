@@ -14,6 +14,8 @@ interface ClassCardProps {
   dojoClass: DojoClass;
   confirmations: ClassConfirmation[];
   myName: string | null;
+  /** Foto de la cuenta abierta: se usa si la confirmación aún no está vinculada. */
+  myAvatar?: string | null;
   closed: boolean;
   cancelClosed: boolean;
   onConfirm: (dojoClass: DojoClass) => void;
@@ -29,6 +31,7 @@ export default function ClassCard({
   dojoClass,
   confirmations,
   myName,
+  myAvatar,
   closed,
   cancelClosed,
   onConfirm,
@@ -51,6 +54,8 @@ export default function ClassCard({
           (c) => c.student_name.trim().toLowerCase() === myName.trim().toLowerCase(),
         )
       : undefined);
+  // Foto propia: la de la confirmación o, si aún no está vinculada, la de mi cuenta.
+  const myPhoto = myConfirmation?.avatar || myAvatar || '';
   const spotsLeft = Math.max(dojoClass.max_capacity - taken, 0);
   const pct = Math.min(100, Math.round((taken / Math.max(dojoClass.max_capacity, 1)) * 100));
 
@@ -129,6 +134,7 @@ export default function ClassCard({
             <ul className="scrollbar-gold mt-2 flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pr-1">
               {confirmations.map((c) => {
                 const mine = myConfirmation?.id === c.id;
+                const avatar = c.avatar || (mine ? myAvatar ?? '' : '');
                 return (
                   <li
                     key={c.id}
@@ -140,18 +146,20 @@ export default function ClassCard({
                   >
                     <button
                       type="button"
-                      onClick={() => (c.avatar ? onOpenPhoto(c) : onOpenPerson(c))}
+                      onClick={() =>
+                        avatar ? onOpenPhoto({ ...c, avatar }) : onOpenPerson(c)
+                      }
                       aria-label={
-                        c.avatar
+                        avatar
                           ? `Ver la foto de perfil de ${c.student_name}`
                           : `Ver el perfil de ${c.student_name}`
                       }
                       className={`flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full text-[10px] font-bold transition active:scale-95 ${
                         mine ? 'bg-gold-400 text-ink-950' : 'bg-ink-800 text-gold-300'
-                      } ${c.avatar ? 'ring-1 ring-gold-500/40' : ''}`}
+                      } ${avatar ? 'ring-1 ring-gold-500/40' : ''}`}
                     >
-                      {c.avatar ? (
-                        <img src={c.avatar} alt="" className="h-full w-full object-cover" />
+                      {avatar ? (
+                        <img src={avatar} alt="" className="h-full w-full object-cover" />
                       ) : (
                         initials(c.student_name)
                       )}
@@ -183,9 +191,16 @@ export default function ClassCard({
         <div className="mt-5">
           {myConfirmation ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gold-500/40 bg-gold-500/10 px-4 py-3">
-              <span className="inline-flex flex-wrap items-center gap-2 text-sm font-semibold text-gold-200">
-                <CheckCircle2 className="h-5 w-5 text-gold-400" />
-                Asistencia confirmada
+              <span className="inline-flex min-w-0 flex-wrap items-center gap-2 text-sm font-semibold text-gold-200">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gold-400 text-[11px] font-bold text-ink-950 ring-1 ring-gold-500/60">
+                  {myPhoto ? (
+                    <img src={myPhoto} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    initials(myConfirmation.student_name)
+                  )}
+                </span>
+                <span className="max-w-[11rem] truncate">{myConfirmation.student_name}</span>
+                <CheckCircle2 className="h-5 w-5 shrink-0 text-gold-400" />
                 <span className="rounded-full bg-ink-950/70 px-2 py-0.5 text-[11px] font-bold tabular-nums text-gold-300">
                   a las {formatConfirmationTime(myConfirmation.created_at)}
                 </span>
