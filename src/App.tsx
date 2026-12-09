@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
-  Camera,
   CircleAlert,
   Clock,
   Loader2,
@@ -9,7 +8,6 @@ import {
   Plus,
   RefreshCw,
   UserRound,
-  Users,
 } from 'lucide-react';
 import AccountModal, { type AccountDraft } from '@/components/AccountModal';
 import ProfileCard from '@/components/ProfileCard';
@@ -187,8 +185,8 @@ export default function App() {
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
 
-  // Cambiar la foto de perfil desde el saludo "Ossu" o desde el bloque donde se
-  // cancela la asistencia: la foto es un botón que abre el selector de imagen.
+  // Cambiar la foto de perfil desde mi confirmación: el círculo con mi foto es
+  // un botón que abre el selector de imagen.
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const openPhotoPicker = () => {
@@ -745,26 +743,6 @@ export default function App() {
 
         {myName && (
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-gold-500/30 bg-ink-900/50 px-4 py-3 text-sm text-ink-200">
-            <button
-              type="button"
-              onClick={openPhotoPicker}
-              aria-label="Cambiar mi foto de perfil"
-              title="Cambiar mi foto de perfil"
-              className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gold-500/50 bg-gold-500/15 text-gold-300 transition hover:border-gold-300 hover:brightness-110"
-            >
-              {account?.avatar ? (
-                <img
-                  src={account.avatar}
-                  alt=""
-                  className="h-full w-full rounded-full object-cover"
-                />
-              ) : (
-                <Users className="h-4 w-4 text-gold-400" />
-              )}
-              <span className="absolute -bottom-1 -right-1 rounded-full bg-ink-950 p-0.5 ring-1 ring-gold-500/60">
-                <Camera className="h-3 w-3 text-gold-300" />
-              </span>
-            </button>
             <span>
               Ossu, <strong className="font-semibold text-gold-200">{myName}</strong>. Elige tu clase
               por horario y confirma tu lugar.
@@ -834,13 +812,11 @@ export default function App() {
                       myName={myName}
                       myAvatar={account?.avatar ?? null}
                       closed={isConfirmationClosed(dojoClass.starts_at, now)}
-                      cancelClosed={isCancellationClosed(dojoClass.starts_at, now)}
                       onConfirm={(c) => {
                         setPreselectedClass(c);
                         setModalError(null);
                         setModalOpen(true);
                       }}
-                      onCancel={handleCancel}
                       onOpenPerson={openPerson}
                       onOpenPhoto={(c) => openPhoto(c.student_name, c.avatar ?? '')}
                       onEditPhoto={openPhotoPicker}
