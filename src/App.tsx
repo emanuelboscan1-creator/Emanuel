@@ -20,7 +20,9 @@ import EventFormModal from '@/components/EventFormModal';
 import EventSignupModal from '@/components/EventSignupModal';
 import {
   fetchAccount,
+  loadGoogleConfig,
   loginAccount,
+  loginWithGoogle,
   logoutAccount,
   registerAccount,
   updateAccount,
@@ -116,6 +118,21 @@ export default function App() {
       window.history.replaceState(null, '', hash);
     }
   }
+
+  // "Entrar con Google": solo se muestra si el servidor tiene configurado el
+  // identificador de la app en Google.
+  const [googleClientId, setGoogleClientId] = useState<string>('');
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const config = await loadGoogleConfig();
+        setGoogleClientId(config.enabled ? config.clientId : '');
+      } catch {
+        setGoogleClientId('');
+      }
+    })();
+  }, []);
 
   // Eventos: torneos, exámenes de grado y convivencias.
   const [events, setEvents] = useState<DojoEvent[]>([]);
@@ -474,6 +491,27 @@ export default function App() {
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Actualizar</span>
             </button>
+            {/* Perfil en un círculo: la foto del alumno junto a las flechas de reiniciar. */}
+            <button
+              type="button"
+              onClick={() => changeTab('profile')}
+              aria-pressed={tab === 'profile'}
+              aria-label="Mi perfil"
+              title={account ? `Mi perfil · ${account.name}` : 'Mi perfil'}
+              className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 transition ${
+                tab === 'profile'
+                  ? 'border-gold-400 ring-2 ring-gold-500/40'
+                  : 'border-gold-500/40 hover:border-gold-300'
+              }`}
+            >
+              {account?.avatar ? (
+                <img src={account.avatar} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center bg-ink-900 text-gold-300">
+                  <UserRound className="h-5 w-5" />
+                </span>
+              )}
+            </button>
           </div>
         </div>
       </header>
@@ -518,28 +556,6 @@ export default function App() {
                 {events.length}
               </span>
             )}
-          </button>
-          <button
-            type="button"
-            onClick={() => changeTab('profile')}
-            aria-pressed={tab === 'profile'}
-            aria-label="Mi perfil"
-            className={`inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 font-display text-sm font-bold uppercase tracking-[0.14em] transition ${
-              tab === 'profile'
-                ? 'bg-gradient-to-r from-gold-600 to-gold-400 text-ink-950 shadow shadow-gold-900/30'
-                : 'text-ink-300 hover:bg-gold-500/10 hover:text-gold-200'
-            }`}
-          >
-            {account?.avatar ? (
-              <img
-                src={account.avatar}
-                alt=""
-                className="h-5 w-5 rounded-full object-cover ring-1 ring-gold-500/50"
-              />
-            ) : (
-              <UserRound className="h-4 w-4" />
-            )}
-            Perfil
           </button>
         </div>
 
@@ -781,6 +797,8 @@ export default function App() {
           user={account}
           busy={accountBusy}
           error={accountError}
+          googleClientId={googleClientId}
+          onGoogle={(credential) => void handleGoogle(credential)}
           onSubmit={(draft) => void handleAccountSubmit(draft)}
           onClose={() => {
             setAccountModal(null);
