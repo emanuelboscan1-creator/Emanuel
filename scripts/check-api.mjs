@@ -936,6 +936,27 @@ async function checkPeopleProfiles() {
     assert.ok(mine, 'la confirmación sigue en la lista');
     assert.equal(mine.avatar, tinyAvatar, 'el círculo muestra la foto de su perfil');
     assert.equal(mine.user_id, userId, 'queda vinculada a la cuenta para abrir su perfil');
+
+    // Nombre escrito más corto en este teléfono: también recupera su foto.
+    const PHONE_B = 'phone-b-ana';
+    const short = await api(base, '/api/confirmations', {
+      method: 'POST',
+      headers: { 'x-owner-token': PHONE_B },
+      body: JSON.stringify({ class_id: target.id, student_name: 'Ana', owner_token: PHONE_B }),
+    });
+    assert.equal(short.status, 201, 'se confirma escribiendo solo el nombre corto');
+    const shortList = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`, {
+      headers: { 'x-owner-token': PHONE_B, 'x-user-token': registered.body.token },
+    });
+    const shortRow = (shortList.body.confirmations ?? []).find(
+      (row) => row.student_name === 'Ana',
+    );
+    assert.ok(shortRow, 'la confirmación con nombre corto sigue en la lista');
+    assert.equal(
+      shortRow.avatar,
+      tinyAvatar,
+      'la foto de la cuenta sale junto al nombre aunque se escriba más corto',
+    );
   } finally {
     await server.stop();
   }
