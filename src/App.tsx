@@ -36,12 +36,10 @@ import InstructorPanel from '@/components/InstructorPanel';
 import { APP_VERSION } from '@/lib/version';
 import type { ClassConfirmation, DojoClass, DojoEvent, EventSignup } from '@/lib/supabase';
 import {
-  CANCEL_CUTOFF_LABEL,
   CONFIRM_CUTOFF_LABEL,
   classDisplayName,
   classHourRange,
   formatEventWhen,
-  isCancellationClosed,
   isConfirmationClosed,
   minutesUntilClose,
 } from '@/lib/format';
@@ -53,7 +51,6 @@ import {
   loadConfirmations,
   loadEvents,
   loadPersonProfile,
-  removeConfirmation,
   removeEvent,
   removeEventSignup,
   subscribeUpdates,
@@ -268,7 +265,7 @@ export default function App() {
       .finally(() => setPersonLoading(false));
   }
 
-  // Mantiene al día los cierres (17:00 para confirmar, 16:40 para cancelar).
+  // Mantiene al día el cierre de confirmaciones (17:00).
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(timer);
@@ -495,31 +492,6 @@ export default function App() {
     );
   }
 
-  async function handleCancel(confirmation: ClassConfirmation) {
-    const target = classes.find((c) => c.id === confirmation.class_id);
-    if (target && isCancellationClosed(target.starts_at, new Date())) {
-      setToast(
-        `Ya no puedes cancelar tu asistencia: el límite es a las ${CANCEL_CUTOFF_LABEL} del día de la clase.`,
-      );
-      return;
-    }
-
-    setCardBusy(true);
-    try {
-      await removeConfirmation(confirmation.id, myName);
-      setConfirmations(await loadConfirmations());
-      setToast('Se canceló tu asistencia.');
-    } catch (error) {
-      setToast(
-        error instanceof Error && error.message
-          ? error.message
-          : 'No pudimos cancelar tu asistencia. Inténtalo de nuevo.',
-      );
-    } finally {
-      setCardBusy(false);
-    }
-  }
-
   /* ------------------------------- cuenta ------------------------------- */
 
   async function handleAccountSubmit(draft: AccountDraft) {
@@ -716,9 +688,7 @@ export default function App() {
           <Lock className="h-4 w-4 text-gold-400" />
           <span>
             Confirmar hasta las{' '}
-            <strong className="font-semibold text-gold-300">{CONFIRM_CUTOFF_LABEL}</strong> y cancelar
-            hasta las{' '}
-            <strong className="font-semibold text-gold-300">{CANCEL_CUTOFF_LABEL}</strong> del día de
+            <strong className="font-semibold text-gold-300">{CONFIRM_CUTOFF_LABEL}</strong> del día de
             la clase.
           </span>
           {nextCloseMinutes !== null && nextCloseMinutes > 0 && (
