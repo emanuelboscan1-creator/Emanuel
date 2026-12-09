@@ -137,7 +137,15 @@ export default function ClassCard({
                         mine ? 'bg-gold-400 text-ink-950' : 'bg-ink-800 text-gold-300'
                       }`}
                     >
-                      {initials(c.student_name)}
+                      {(c as unknown as { avatar?: string }).avatar ? (
+                        <img
+                          src={(c as unknown as { avatar?: string }).avatar}
+                          alt=""
+                          className="h-full w-full rounded-full object-cover"
+                        />
+                      ) : (
+                        initials(c.student_name)
+                      )}
                     </span>
                     <span className="max-w-[9rem] truncate text-xs font-medium text-ink-100">
                       {c.student_name}

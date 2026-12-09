@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { Camera, Loader2, Trash2, X } from 'lucide-react';
+import { Camera, Eye, EyeOff, Loader2, Trash2, X } from 'lucide-react';
+import GoogleButton from '@/components/GoogleButton';
 import type { AccountUser } from '@/lib/account';
 import { ACCOUNT_BELTS, ACCOUNT_CATEGORIES } from '@/lib/account';
 import { compressImage } from '@/lib/image';
@@ -19,6 +20,9 @@ interface AccountModalProps {
   user?: AccountUser | null;
   busy: boolean;
   error: string | null;
+  /** Identificador público de Google; si falta, el botón no se muestra. */
+  googleClientId?: string;
+  onGoogle?: (credential: string) => void;
   onSubmit: (draft: AccountDraft) => void;
   onClose: () => void;
 }
@@ -46,11 +50,14 @@ export default function AccountModal({
   user,
   busy,
   error,
+  googleClientId,
+  onGoogle,
   onSubmit,
   onClose,
 }: AccountModalProps) {
   const [email, setEmail] = useState(user?.email ?? '');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState(user?.name ?? '');
   const [age, setAge] = useState(user ? String(user.age) : '');
   const [category, setCategory] = useState(user?.category ?? '');
@@ -199,17 +206,29 @@ export default function AccountModal({
             <label className={labelClass} htmlFor="account-password">
               {mode === 'edit' ? 'Nueva contraseña (opcional)' : 'Contraseña'}
             </label>
-            <input
-              id="account-password"
-              type="password"
-              required={mode === 'register'}
-              minLength={mode === 'edit' ? undefined : 6}
-              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder={mode === 'edit' ? 'Déjala vacía para no cambiarla' : 'Al menos 6 caracteres'}
-              className={inputClass}
-            />
+            <div className="relative">
+              <input
+                id="account-password"
+                type={showPassword ? 'text' : 'password'}
+                required={mode === 'register'}
+                minLength={mode === 'edit' ? undefined : 6}
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder={mode === 'edit' ? 'Déjala vacía para no cambiarla' : 'Al menos 6 caracteres'}
+                className={`${inputClass} pr-12`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((visible) => !visible)}
+                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                aria-pressed={showPassword}
+                title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-lg text-gold-400 transition hover:text-gold-200"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
 
           {!isLogin && (
@@ -294,6 +313,10 @@ export default function AccountModal({
             <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
               {error}
             </p>
+          )}
+
+          {mode !== 'edit' && googleClientId && onGoogle && (
+            <GoogleButton clientId={googleClientId} onCredential={onGoogle} disabled={busy} />
           )}
 
           <button

@@ -86,7 +86,15 @@ export default function InstructorPanel({
                       className="flex items-center gap-2.5 rounded-lg border border-ink-800 bg-ink-900/70 px-2.5 py-1.5"
                     >
                       <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-gold-400 to-gold-700 text-[10px] font-bold text-ink-950">
-                        {initials(c.student_name)}
+                        {(c as unknown as { avatar?: string }).avatar ? (
+                          <img
+                            src={(c as unknown as { avatar?: string }).avatar}
+                            alt=""
+                            className="h-full w-full rounded-full object-cover"
+                          />
+                        ) : (
+                          initials(c.student_name)
+                        )}
                       </span>
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-100">
                         {c.student_name}
