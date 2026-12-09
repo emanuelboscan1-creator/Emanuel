@@ -42,6 +42,8 @@ const EVENT_BODY_MAX = EVENT_IMAGE_MAX + 16 * 1024;
  * Se puede cambiar sin tocar el código con la variable DOJO_TEACHER_PIN.
  */
 const TEACHER_PIN = String(process.env.DOJO_TEACHER_PIN || 'kemono').trim();
+/** Versión visible en el pie de la app: sirve para saber si ya se actualizó. */
+const APP_VERSION = 'v13 · 9 dic';
 
 /** 19:00 → Clase Niños · 20:00 → Clase Juveniles */
 const CLASS_TEMPLATES = [
@@ -872,6 +874,36 @@ async function handleApi(request, response, url) {
     }
     await storage.removeConfirmation(id);
     response.writeHead(204).end();
+    return true;
+  }
+
+  /* ---------------------------------- limpieza --------------------------------- */
+
+  // Deja la app en blanco: borra todas las confirmaciones, las postulaciones y
+  // los eventos publicados. Solo con el código del sensei.
+  if (pathname === '/api/admin/reset' && request.method === 'POST') {
+    const ip = clientIp(request);
+    if (pinBlocked(ip)) {
+      sendJson(response, 429, {
+        error: 'Demasiados intentos con el código. Espera un minuto.',
+      });
+      return true;
+    }
+    let body = {};
+    try {
+      body = await readJsonBody(request);
+    } catch {
+      body = {};
+    }
+    const candidate = readTeacherPin(request, url) || String(body.pin ?? '');
+    if (!pinMatches(candidate)) {
+      registerPinFailure(ip);
+      sendJson(response, 403, { error: 'Ese código del sensei no es correcto.' });
+      return true;
+    }
+    pinAttempts.delete(ip);
+    const cleared = await storage.clearAll();
+    sendJson(response, 200, { ok: true, cleared });
     return true;
   }
 
