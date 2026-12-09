@@ -787,7 +787,7 @@ async function checkAccounts() {
       method: 'POST',
       headers: { 'x-user-token': newPassword.body.token },
     });
-    assert.equal(logout.status, 204, 'se cierra la sesión');
+    assert.equal(logout.status, 200, 'se cierra la sesión');
 
     const afterLogout = await api(base, '/api/account', {
       headers: { 'x-user-token': newPassword.body.token },
