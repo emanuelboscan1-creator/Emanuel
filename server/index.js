@@ -54,6 +54,88 @@ const CLASS_TEMPLATES = [
 /** Supabase si hay credenciales; si no, archivo local. La API es la misma. */
 const storage = createStorage();
 
+/* --------------------------------- google ---------------------------------- */
+
+/**
+ * Entrar con Google.
+ *
+ * El botón oficial devuelve un token firmado por Google. Aquí se comprueba la
+ * firma con las llaves públicas de Google, que el token sea para esta app y que
+ * el correo venga verificado. Sin el identificador público de la app, el botón
+ * no aparece y todo lo demás sigue funcionando igual.
+ */
+const GOOGLE_CLIENT_ID = String(
+  process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '',
+).trim();
+const GOOGLE_CERTS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
+const GOOGLE_ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.com']);
+
+let googleKeysCache = { keys: [], fetchedAt: 0 };
+
+async function googlePublicKeys() {
+  const stillFresh = Date.now() - googleKeysCache.fetchedAt < 60 * 60 * 1000;
+  if (stillFresh && googleKeysCache.keys.length > 0) return googleKeysCache.keys;
+
+  const certsResponse = await fetch(GOOGLE_CERTS_URL, { cache: 'no-store' });
+  if (!certsResponse.ok) throw new Error('Google no respondió al comprobar la cuenta.');
+  const body = await certsResponse.json();
+  const keys = Array.isArray(body?.keys) ? body.keys : [];
+  if (keys.length === 0) throw new Error('Google no entregó sus llaves de firma.');
+  googleKeysCache = { keys, fetchedAt: Date.now() };
+  return keys;
+}
+
+function decodeBase64Url(part) {
+  return Buffer.from(String(part).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+}
+
+/** Devuelve { email, name } o lanza un error explicando por qué no sirve. */
+async function verifyGoogleCredential(credential) {
+  const parts = String(credential ?? '').split('.');
+  if (parts.length !== 3) throw new Error('Google devolvió una respuesta incompleta.');
+  const [rawHeader, rawPayload, rawSignature] = parts;
+
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(decodeBase64Url(rawHeader).toString('utf8'));
+    payload = JSON.parse(decodeBase64Url(rawPayload).toString('utf8'));
+  } catch {
+    throw new Error('No pudimos leer la respuesta de Google.');
+  }
+  if (header?.alg !== 'RS256') throw new Error('Google devolvió una firma que no reconocemos.');
+
+  const keys = await googlePublicKeys();
+  const jwk = keys.find((key) => key.kid === header.kid);
+  if (!jwk?.n || !jwk?.e) throw new Error('Google no entregó una llave válida.');
+
+  const publicKey = crypto.createPublicKey({
+    key: { kty: jwk.kty || 'RSA', n: jwk.n, e: jwk.e },
+    format: 'jwk',
+  });
+  const signatureOk = crypto.verify(
+    'RSA-SHA256',
+    Buffer.from(`${rawHeader}.${rawPayload}`),
+    publicKey,
+    decodeBase64Url(rawSignature),
+  );
+  if (!signatureOk) throw new Error('La firma de Google no es válida.');
+
+  if (!GOOGLE_CLIENT_ID || payload.aud !== GOOGLE_CLIENT_ID) {
+    throw new Error('Ese acceso de Google no es para esta app.');
+  }
+  if (!GOOGLE_ISSUERS.has(payload.iss)) throw new Error('El acceso no viene de Google.');
+  if (Number(payload.exp) * 1000 < Date.now()) throw new Error('El acceso de Google venció.');
+  if (payload.email_verified === false) throw new Error('Tu correo de Google no está verificado.');
+
+  const email = String(payload.email ?? '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Google no entregó un correo válido.');
+  }
+  const name = String(payload.name ?? '').trim().slice(0, 60);
+  return { email, name };
+}
+
 /* ---------------------------------- horarios --------------------------------- */
 
 function pad(value) {
@@ -616,10 +698,25 @@ async function handleApi(request, response, url) {
     const classIds = activeClasses(timeZone).map((row) => row.id);
     const ownerToken = readOwnerToken(request, url);
     const rows = await storage.listConfirmations(classIds);
+    // Foto de perfil de quien confirmó: así el círculo de la lista muestra su cara.
+    const userIds = [...new Set(rows.map((row) => row.user_id).filter(Boolean))];
+    let avatars = new Map();
+    if (userIds.length > 0) {
+      try {
+        const people = await storage.listUsersByIds(userIds);
+        avatars = new Map(people.map((person) => [person.id, person.avatar ?? '']));
+      } catch (error) {
+        console.warn('[cuentas] no se pudieron leer las fotos:', error.message);
+      }
+    }
     // El token de cada teléfono nunca sale del servidor: solo se marca cuáles son "mías".
     const confirmations = rows.map((row) => {
       const { owner_token: rowOwner, ...rest } = row;
-      return { ...rest, mine: Boolean(ownerToken && rowOwner && rowOwner === ownerToken) };
+      return {
+        ...rest,
+        avatar: rest.user_id ? avatars.get(rest.user_id) ?? '' : '',
+        mine: Boolean(ownerToken && rowOwner && rowOwner === ownerToken),
+      };
     });
     sendJson(response, 200, { confirmations });
     return true;
@@ -637,8 +734,16 @@ async function handleApi(request, response, url) {
     const timeZone = await resolveTimeZone(body.tz);
     const classes = activeClasses(timeZone);
     const target = classes.find((row) => row.id === body.class_id);
-    const studentName = cleanName(body.student_name);
     const ownerToken = cleanOwnerToken(body.owner_token);
+    // Si la persona está con su cuenta abierta, la confirmación queda a su
+    // nombre y con su foto de perfil; si no, se usa el nombre escrito a mano.
+    let account = null;
+    try {
+      account = await sessionUser(request, url);
+    } catch {
+      account = null;
+    }
+    const studentName = account?.name?.trim() ? account.name : cleanName(body.student_name);
 
     if (!target) {
       sendJson(response, 404, { error: 'Esa clase ya no está disponible.' });
@@ -669,9 +774,12 @@ async function handleApi(request, response, url) {
       class_id: target.id,
       student_name: studentName,
       owner_token: ownerToken,
+      user_id: account?.id ?? null,
     });
     const { owner_token: _ownerToken, ...safeConfirmation } = confirmation ?? {};
-    sendJson(response, 201, { confirmation: { ...safeConfirmation, mine: true } });
+    sendJson(response, 201, {
+      confirmation: { ...safeConfirmation, avatar: account?.avatar ?? '', mine: true },
+    });
     return true;
   }
 
@@ -791,6 +899,64 @@ async function handleApi(request, response, url) {
     });
     const token = await openSession(user.id);
     sendJson(response, 201, { user: publicUser(user), token });
+    return true;
+  }
+
+  // ¿Está disponible el botón de Google en este servidor?
+  if (pathname === '/api/account/google' && request.method === 'GET') {
+    sendJson(response, 200, {
+      enabled: Boolean(GOOGLE_CLIENT_ID),
+      client_id: GOOGLE_CLIENT_ID,
+    });
+    return true;
+  }
+
+  if (pathname === '/api/account/google' && request.method === 'POST') {
+    if (!GOOGLE_CLIENT_ID) {
+      sendJson(response, 503, { error: 'Entrar con Google todavía no está activado en el dojo.' });
+      return true;
+    }
+
+    let body;
+    try {
+      body = await readJsonBody(request);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+
+    let google;
+    try {
+      google = await verifyGoogleCredential(body.credential);
+    } catch (error) {
+      sendJson(response, 401, { error: error.message });
+      return true;
+    }
+
+    let user = await storage.findUserByEmail(google.email);
+    let created = false;
+    if (!user) {
+      // La cuenta nace sin contraseña: se entra con Google hasta que la persona
+      // ponga una en "Editar mis datos".
+      user = await storage.createUser({
+        email: google.email,
+        password_hash: `google:${crypto.randomBytes(24).toString('hex')}`,
+        name: google.name || google.email.split('@')[0],
+        age: 0,
+        category: '',
+        belt: '',
+        avatar: '',
+      });
+      created = true;
+    }
+
+    const token = await openSession(user.id);
+    sendJson(response, created ? 201 : 200, {
+      user: publicUser(user),
+      token,
+      created,
+      needs_profile: !user.age || !user.category || !user.belt,
+    });
     return true;
   }
 

@@ -6,6 +6,7 @@ import type {
   EventSignup,
 } from '@/lib/supabase';
 import { getOwnerToken } from '@/lib/device';
+import { getAccountToken } from '@/lib/account';
 
 /**
  * Capa de datos de la app.
@@ -49,6 +50,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         'Content-Type': 'application/json',
         // Con este token el servidor sabe qué confirmaciones son de este teléfono.
         'x-owner-token': getOwnerToken(),
+        // Y con este, qué cuenta está confirmando (para guardar su foto).
+        ...(getAccountToken() ? { 'x-user-token': String(getAccountToken()) } : {}),
         ...(init?.headers ?? {}),
       },
     });

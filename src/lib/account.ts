@@ -133,3 +133,30 @@ export async function logoutAccount(): Promise<void> {
     saveAccountToken(null);
   }
 }
+
+/** ¿Está activado "Entrar con Google" en este servidor? */
+export async function loadGoogleConfig(): Promise<{ enabled: boolean; clientId: string }> {
+  try {
+    const data = await request<{ enabled?: boolean; client_id?: string }>('/api/account/google');
+    const clientId = data.client_id ?? '';
+    return { enabled: Boolean(data.enabled) && Boolean(clientId), clientId };
+  } catch {
+    return { enabled: false, clientId: '' };
+  }
+}
+
+export interface GoogleLoginResult {
+  user: AccountUser;
+  /** La cuenta es nueva o le faltan datos del dojo. */
+  needsProfile: boolean;
+}
+
+/** Entrar con la cuenta de Google: el servidor comprueba el token firmado. */
+export async function loginWithGoogle(credential: string): Promise<GoogleLoginResult> {
+  const data = await request<{ user: AccountUser; token: string; needs_profile?: boolean }>(
+    '/api/account/google',
+    { method: 'POST', body: JSON.stringify({ credential }) },
+  );
+  saveAccountToken(data.token);
+  return { user: data.user, needsProfile: Boolean(data.needs_profile) };
+}
