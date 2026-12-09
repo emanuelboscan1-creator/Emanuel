@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { promises as fs } from 'node:fs';
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { createStorage } from './storage.js';
 
@@ -373,6 +374,145 @@ function readOwnerToken(request, url) {
   return cleanOwnerToken(request.headers['x-owner-token'] ?? url.searchParams.get('owner'));
 }
 
+/* ---------------------------------- cuentas --------------------------------- */
+
+/** Foto de perfil: imagen ya comprimida en el teléfono (data URL) o un enlace. */
+const AVATAR_IMAGE_MAX = 400 * 1024;
+const USER_BODY_MAX = AVATAR_IMAGE_MAX + 16 * 1024;
+/** Cuánto dura la sesión abierta en un teléfono. */
+const SESSION_DAYS = 60;
+const MIN_PASSWORD_LENGTH = 6;
+const MAX_AGE = 100;
+const MIN_AGE = 3;
+const scrypt = promisify(crypto.scrypt);
+
+/** Opciones que se ofrecen en el formulario; se guardan como texto libre. */
+const USER_CATEGORIES = ['Niños', 'Juveniles', 'Adultos'];
+const USER_BELTS = ['Blanco', 'Amarillo', 'Naranja', 'Verde', 'Azul', 'Marrón', 'Negro'];
+
+function cleanEmail(value) {
+  const email = String(value ?? '').trim().toLowerCase();
+  if (email.length < 5 || email.length > 120) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) return null;
+  return email;
+}
+
+function cleanShortText(value, max) {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').slice(0, max);
+}
+
+function readAge(value) {
+  const age = Number(value);
+  if (!Number.isInteger(age) || age < MIN_AGE || age > MAX_AGE) return null;
+  return age;
+}
+
+/** Acepta la foto del perfil: data URL de imagen o un enlace https corto. */
+function readAvatarImage(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return { value: '' };
+  if (/^data:image\/(png|jpe?g|webp);base64,[a-z0-9+/=]+$/i.test(raw)) {
+    if (raw.length > AVATAR_IMAGE_MAX) {
+      return { error: 'La foto de perfil es muy grande. Elige una imagen más pequeña.' };
+    }
+    return { value: raw };
+  }
+  if (/^https?:\/\/\S+$/i.test(raw) && raw.length <= 500) return { value: raw };
+  return { error: 'La foto de perfil debe ser una imagen o un enlace que empiece con https://' };
+}
+
+/** Contraseña guardada con scrypt y sal: nunca se guarda el texto original. */
+async function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const derived = await scrypt(password, salt, 64);
+  return `scrypt$${salt.toString('hex')}$${derived.toString('hex')}`;
+}
+
+async function passwordMatches(password, stored) {
+  const [scheme, saltHex, hashHex] = String(stored ?? '').split('$');
+  if (scheme !== 'scrypt' || !saltHex || !hashHex) return false;
+  const expected = Buffer.from(hashHex, 'hex');
+  const derived = await scrypt(password, Buffer.from(saltHex, 'hex'), expected.length);
+  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+/** Forma pública de una cuenta: sin contraseña ni hash. */
+function publicUser(user) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    age: Number(user.age) || 0,
+    category: user.category ?? '',
+    belt: user.belt ?? '',
+    avatar: user.avatar ?? '',
+    created_at: user.created_at,
+  };
+}
+
+function readUserToken(request, url) {
+  const token = String(request.headers['x-user-token'] ?? url.searchParams.get('session') ?? '')
+    .trim();
+  return /^[a-f0-9]{32,128}$/i.test(token) ? token : null;
+}
+
+/** Abre una sesión nueva y devuelve el token que se queda el teléfono. */
+async function openSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  await storage.createSession({
+    token_hash: hashToken(token),
+    user_id: userId,
+    expires_at: expiresAt,
+  });
+  return token;
+}
+
+/** Cuenta dueña de la sesión del teléfono, o null si no hay sesión válida. */
+async function sessionUser(request, url) {
+  const token = readUserToken(request, url);
+  if (!token) return null;
+  const tokenHash = hashToken(token);
+  const session = await storage.getSession(tokenHash);
+  if (!session) return null;
+  if (new Date(session.expires_at).getTime() <= Date.now()) {
+    await storage.deleteSession(tokenHash).catch(() => {});
+    return null;
+  }
+  return storage.getUser(session.user_id);
+}
+
+/** Freno simple contra quien intente adivinar contraseñas a la fuerza. */
+const loginAttempts = new Map();
+const LOGIN_MAX_ATTEMPTS = 8;
+const LOGIN_BLOCK_MS = 5 * 60_000;
+
+function loginBlocked(key) {
+  const entry = loginAttempts.get(key);
+  if (!entry?.blockedUntil) return false;
+  if (entry.blockedUntil > Date.now()) return true;
+  loginAttempts.delete(key);
+  return false;
+}
+
+function registerLoginFailure(key) {
+  const entry = loginAttempts.get(key) ?? { count: 0, blockedUntil: 0 };
+  entry.count += 1;
+  if (entry.count >= LOGIN_MAX_ATTEMPTS) {
+    entry.blockedUntil = Date.now() + LOGIN_BLOCK_MS;
+    entry.count = 0;
+  }
+  loginAttempts.set(key, entry);
+}
+
+function clientIp(request) {
+  return String(request.socket?.remoteAddress ?? 'local');
+}
+
 /* ----------------------------------- http ----------------------------------- */
 
 const MIME_TYPES = {
@@ -573,6 +713,212 @@ async function handleApi(request, response, url) {
   }
 
   /* --------------------------------- eventos --------------------------------- */
+
+  if (pathname === '/api/account' && request.method === 'GET') {
+    const user = await sessionUser(request, url);
+    if (!user) {
+      sendJson(response, 401, { error: 'No hay una sesión abierta.' });
+      return true;
+    }
+    sendJson(response, 200, { user: publicUser(user) });
+    return true;
+  }
+
+  if (pathname === '/api/account/register' && request.method === 'POST') {
+    let body;
+    try {
+      body = await readJsonBody(request, USER_BODY_MAX);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+
+    const email = cleanEmail(body.email);
+    const password = String(body.password ?? '');
+    const name = cleanShortText(body.name, 60);
+    const age = readAge(body.age);
+    const category = cleanShortText(body.category, 40);
+    const belt = cleanShortText(body.belt, 40);
+    const avatar = readAvatarImage(body.avatar);
+
+    if (!email) {
+      sendJson(response, 400, { error: 'Escribe un correo válido, por ejemplo nombre@correo.com' });
+      return true;
+    }
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      sendJson(response, 400, {
+        error: `La contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.`,
+      });
+      return true;
+    }
+    if (name.length < 3) {
+      sendJson(response, 400, { error: 'Escribe tu nombre y apellido.' });
+      return true;
+    }
+    if (age === null) {
+      sendJson(response, 400, { error: `Escribe una edad entre ${MIN_AGE} y ${MAX_AGE} años.` });
+      return true;
+    }
+    if (!category) {
+      sendJson(response, 400, { error: 'Elige tu categoría.' });
+      return true;
+    }
+    if (!belt) {
+      sendJson(response, 400, { error: 'Elige tu cinturón.' });
+      return true;
+    }
+    if (avatar.error) {
+      sendJson(response, 400, { error: avatar.error });
+      return true;
+    }
+
+    const existing = await storage.findUserByEmail(email);
+    if (existing) {
+      sendJson(response, 409, {
+        error: 'Ya existe una cuenta con ese correo. Entra con tu contraseña.',
+      });
+      return true;
+    }
+
+    const user = await storage.createUser({
+      email,
+      password_hash: await hashPassword(password),
+      name,
+      age,
+      category,
+      belt,
+      avatar: avatar.value,
+    });
+    const token = await openSession(user.id);
+    sendJson(response, 201, { user: publicUser(user), token });
+    return true;
+  }
+
+  if (pathname === '/api/account/login' && request.method === 'POST') {
+    let body;
+    try {
+      body = await readJsonBody(request);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+
+    const email = cleanEmail(body.email);
+    const password = String(body.password ?? '');
+    const attemptKey = `${clientIp(request)}|${email ?? ''}`;
+
+    if (loginBlocked(attemptKey)) {
+      sendJson(response, 429, {
+        error: 'Demasiados intentos. Espera unos minutos y vuelve a intentar.',
+      });
+      return true;
+    }
+    if (!email || !password) {
+      sendJson(response, 400, { error: 'Escribe tu correo y tu contraseña.' });
+      return true;
+    }
+
+    const user = await storage.findUserByEmail(email);
+    if (!user || !(await passwordMatches(password, user.password_hash))) {
+      registerLoginFailure(attemptKey);
+      sendJson(response, 401, { error: 'Correo o contraseña incorrectos.' });
+      return true;
+    }
+
+    loginAttempts.delete(attemptKey);
+    const token = await openSession(user.id);
+    sendJson(response, 200, { user: publicUser(user), token });
+    return true;
+  }
+
+  if (pathname === '/api/account' && request.method === 'PATCH') {
+    const current = await sessionUser(request, url);
+    if (!current) {
+      sendJson(response, 401, { error: 'Entra a tu cuenta para cambiar tus datos.' });
+      return true;
+    }
+
+    let body;
+    try {
+      body = await readJsonBody(request, USER_BODY_MAX);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+
+    const fields = {};
+    if (body.name !== undefined) {
+      const name = cleanShortText(body.name, 60);
+      if (name.length < 3) {
+        sendJson(response, 400, { error: 'Escribe tu nombre y apellido.' });
+        return true;
+      }
+      fields.name = name;
+    }
+    if (body.age !== undefined) {
+      const age = readAge(body.age);
+      if (age === null) {
+        sendJson(response, 400, { error: `Escribe una edad entre ${MIN_AGE} y ${MAX_AGE} años.` });
+        return true;
+      }
+      fields.age = age;
+    }
+    if (body.category !== undefined) {
+      const category = cleanShortText(body.category, 40);
+      if (!category) {
+        sendJson(response, 400, { error: 'Elige tu categoría.' });
+        return true;
+      }
+      fields.category = category;
+    }
+    if (body.belt !== undefined) {
+      const belt = cleanShortText(body.belt, 40);
+      if (!belt) {
+        sendJson(response, 400, { error: 'Elige tu cinturón.' });
+        return true;
+      }
+      fields.belt = belt;
+    }
+    if (body.avatar !== undefined) {
+      const avatar = readAvatarImage(body.avatar);
+      if (avatar.error) {
+        sendJson(response, 400, { error: avatar.error });
+        return true;
+      }
+      fields.avatar = avatar.value;
+    }
+    if (body.password !== undefined && String(body.password).length > 0) {
+      const password = String(body.password);
+      if (password.length < MIN_PASSWORD_LENGTH) {
+        sendJson(response, 400, {
+          error: `La contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.`,
+        });
+        return true;
+      }
+      fields.password_hash = await hashPassword(password);
+    }
+
+    if (Object.keys(fields).length === 0) {
+      sendJson(response, 200, { user: publicUser(current) });
+      return true;
+    }
+
+    const updated = await storage.updateUser(current.id, fields);
+    sendJson(response, 200, { user: publicUser(updated ?? current) });
+    return true;
+  }
+
+  if (pathname === '/api/account/logout' && request.method === 'POST') {
+    const token = readUserToken(request, url);
+    if (token) await storage.deleteSession(hashToken(token));
+    sendJson(response, 200, { ok: true });
+    return true;
+  }
+
+  if (pathname === '/api/account/options' && request.method === 'GET') {
+    sendJson(response, 200, { categories: USER_CATEGORIES, belts: USER_BELTS });
+    return true;
+  }
 
   if (pathname === '/api/events' && request.method === 'GET') {
     const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
