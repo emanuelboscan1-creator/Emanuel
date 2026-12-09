@@ -972,7 +972,6 @@ try {
   console.log('Escenario 8 (Google y foto): botón solo si está configurado y foto en la lista.');
   await checkPeopleProfiles();
   console.log('Escenario 9 (perfiles): perfil público sin correo y foto en el círculo.');
-  console.log('Escenario 10 (borrar todo): solo con el código del sensei y deja la app vacía.');
   console.log('API del dojo: todas las comprobaciones pasaron.');
 } catch (error) {
   console.error('FALLO en la prueba de la API:', error.message);
