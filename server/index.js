@@ -44,7 +44,6 @@ const EVENT_BODY_MAX = EVENT_IMAGE_MAX + 16 * 1024;
 const TEACHER_PIN = String(process.env.DOJO_TEACHER_PIN || 'kemono').trim();
 /** Versión visible en el pie de la app: sirve para saber si ya se actualizó. */
 const APP_VERSION = 'v13 · 9 dic';
-
 /** 19:00 → Clase Niños · 20:00 → Clase Juveniles */
 const CLASS_TEMPLATES = [
   { key: 'ninos', title: 'Clase Niños', hour: 19 },
