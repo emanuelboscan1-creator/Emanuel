@@ -14,6 +14,7 @@ import { ensureSchema, isMissingTableError } from './migrate.js';
  * Interfaz: mode, init(), describe(), getTimeZone(), setTimeZone(tz),
  * listConfirmations(classIds), getConfirmation(id),
  * addConfirmation({ class_id, student_name, owner_token, user_id }), removeConfirmation(id),
+ * attachConfirmationUser(id, userId),
  * listEvents(), getEvent(id), addEvent({...}), removeEvent(id),
  * listEventSignups(eventIds), getEventSignup(id),
  * addEventSignup({ event_id, student_name, owner_token }), removeEventSignup(id),
@@ -198,6 +199,17 @@ function createSupabaseBackend({ url, key }) {
       const rows = await call(`${CONFIRMATIONS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers: { Prefer: 'return=representation' },
+      });
+      return rows?.[0] ?? null;
+    },
+
+    // Vincula una confirmación hecha sin cuenta con la cuenta del alumno
+    // cuando su nombre coincide: así el círculo muestra su foto de perfil.
+    async attachConfirmationUser(id, userId) {
+      const rows = await call(`${CONFIRMATIONS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ user_id: userId }),
       });
       return rows?.[0] ?? null;
     },
@@ -474,6 +486,14 @@ function createFileBackend() {
       return removed;
     },
 
+    async attachConfirmationUser(id, userId) {
+      const row = store.confirmations.find((item) => item.id === id);
+      if (!row) return null;
+      row.user_id = userId;
+      await persist();
+      return row;
+    },
+
     async listEvents() {
       return [...store.events].sort((a, b) => {
         if (a.event_date !== b.event_date) return a.event_date < b.event_date ? -1 : 1;
@@ -680,6 +700,7 @@ export function createStorage() {
     getConfirmation: (id) => active.getConfirmation(id),
     addConfirmation: (row) => active.addConfirmation(row),
     removeConfirmation: (id) => active.removeConfirmation(id),
+    attachConfirmationUser: (id, userId) => active.attachConfirmationUser(id, userId),
     listEvents: () => active.listEvents(),
     getEvent: (id) => active.getEvent(id),
     addEvent: (row) => active.addEvent(row),
