@@ -198,8 +198,8 @@ export default function ClassCard({
                 <button
                   type="button"
                   onClick={() => onEditPhoto?.()}
-                  aria-label="Cambiar mi foto de perfil"
-                  title="Cambiar mi foto de perfil"
+                  aria-label="Cambiar mi foto desde mi confirmación"
+                  title="Cambiar mi foto desde mi confirmación"
                   className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gold-400 text-[11px] font-bold text-ink-950 ring-1 ring-gold-500/60 transition hover:brightness-110"
                 >
                   {myPhoto ? (
