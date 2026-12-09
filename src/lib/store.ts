@@ -240,6 +240,27 @@ export async function removeEventSignup(
   );
 }
 
+/* ---------------------------- perfiles del dojo ---------------------------- */
+
+/** Datos del dojo que se muestran al tocar a un compañero (nunca el correo). */
+export interface PublicProfile {
+  id: string;
+  name: string;
+  age: number;
+  category: string;
+  belt: string;
+  avatar: string;
+}
+
+/** Perfil público de un alumno: nombre, edad, categoría, cinturón y foto. */
+export async function loadPersonProfile(id: string): Promise<PublicProfile> {
+  const data = await request<{ person: PublicProfile }>(
+    `/api/people/${encodeURIComponent(id)}`,
+    { cache: 'no-store' },
+  );
+  return data.person;
+}
+
 const POLL_INTERVAL_MS = 10000;
 
 /**

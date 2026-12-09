@@ -29,6 +29,10 @@ export interface ClassConfirmation {
   class_id: string;
   student_name: string;
   created_at: string;
+  /** Cuenta del alumno que confirmó (vacío si confirmó sin cuenta). */
+  user_id?: string | null;
+  /** Foto de perfil de quien confirmó, si tiene cuenta con foto. */
+  avatar?: string;
   /** El servidor lo marca cuando la confirmación se hizo desde este dispositivo. */
   mine?: boolean;
 }
