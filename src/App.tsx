@@ -730,20 +730,21 @@ export default function App() {
           )}
         </div>
 
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          aria-label="Elegir mi foto de perfil"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) void changeMyPhoto(file);
+          }}
+        />
+
         {myName && (
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-gold-500/30 bg-ink-900/50 px-4 py-3 text-sm text-ink-200">
-            <input
-              ref={photoInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              aria-label="Elegir mi foto de perfil"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = '';
-                if (file) void changeMyPhoto(file);
-              }}
-            />
             <button
               type="button"
               onClick={openPhotoPicker}
