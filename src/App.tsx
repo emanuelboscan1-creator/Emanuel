@@ -31,15 +31,16 @@ import {
   type AccountUser,
 } from '@/lib/account';
 import InstallAppButton from '@/components/InstallAppButton';
-import { compressImage } from '@/lib/image';
 import InstructorPanel from '@/components/InstructorPanel';
 import { APP_VERSION } from '@/lib/version';
 import type { ClassConfirmation, DojoClass, DojoEvent, EventSignup } from '@/lib/supabase';
 import {
+  CANCEL_CUTOFF_LABEL,
   CONFIRM_CUTOFF_LABEL,
   classDisplayName,
   classHourRange,
   formatEventWhen,
+  isCancellationClosed,
   isConfirmationClosed,
   minutesUntilClose,
 } from '@/lib/format';
@@ -51,6 +52,7 @@ import {
   loadConfirmations,
   loadEvents,
   loadPersonProfile,
+  removeConfirmation,
   removeEvent,
   removeEventSignup,
   subscribeUpdates,
@@ -181,31 +183,6 @@ export default function App() {
   const [accountModal, setAccountModal] = useState<'register' | 'login' | 'edit' | null>(null);
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
-
-  // Cambiar la foto de perfil desde mi confirmación: el círculo con mi foto es
-  // un botón que abre el selector de imagen.
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
-
-  const openPhotoPicker = () => {
-    if (!account) {
-      setToast('Entra a tu cuenta para cambiar tu foto de perfil.');
-      setAccountModal('login');
-      return;
-    }
-    photoInputRef.current?.click();
-  };
-
-  const changeMyPhoto = async (file: File) => {
-    if (!account) return;
-    try {
-      const avatar = await compressImage(file, { maxSide: 640, maxBytes: 300 * 1024 });
-      const user = await updateAccount({ avatar });
-      setAccount(user);
-      setToast('Foto de perfil actualizada.');
-    } catch (error) {
-      setToast(error instanceof Error && error.message ? error.message : 'No pudimos cambiar tu foto.');
-    }
-  };
 
   // Perfil de un compañero y su foto en grande: se abren al tocar una
   // confirmación de la lista de cada clase.
@@ -697,19 +674,6 @@ export default function App() {
             </span>
           )}
         </div>
-
-        <input
-          ref={photoInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          aria-label="Elegir mi foto de perfil"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (file) void changeMyPhoto(file);
-          }}
-        />
 
         {myName && (
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-gold-500/30 bg-ink-900/50 px-4 py-3 text-sm text-ink-200">
