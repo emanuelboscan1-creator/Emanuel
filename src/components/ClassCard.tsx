@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock, Lock, MapPin, User, Users } from 'lucide-react';
+import { Camera, CheckCircle2, Clock, Lock, MapPin, User, Users } from 'lucide-react';
 import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
 import {
   CANCEL_CUTOFF_LABEL,
@@ -24,6 +24,8 @@ interface ClassCardProps {
   onOpenPerson: (confirmation: ClassConfirmation) => void;
   /** Ver la foto de perfil en grande. */
   onOpenPhoto: (confirmation: ClassConfirmation) => void;
+  /** Cambiar mi propia foto de perfil desde el bloque de cancelar. */
+  onEditPhoto?: () => void;
   busy: boolean;
 }
 
@@ -38,6 +40,7 @@ export default function ClassCard({
   onCancel,
   onOpenPerson,
   onOpenPhoto,
+  onEditPhoto,
   busy,
 }: ClassCardProps) {
   const { weekday, date } = formatClassDate(dojoClass.starts_at);
@@ -192,13 +195,22 @@ export default function ClassCard({
           {myConfirmation ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gold-500/40 bg-gold-500/10 px-4 py-3">
               <span className="inline-flex min-w-0 flex-wrap items-center gap-2 text-sm font-semibold text-gold-200">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gold-400 text-[11px] font-bold text-ink-950 ring-1 ring-gold-500/60">
+                <button
+                  type="button"
+                  onClick={() => onEditPhoto?.()}
+                  aria-label="Cambiar mi foto de perfil"
+                  title="Cambiar mi foto de perfil"
+                  className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gold-400 text-[11px] font-bold text-ink-950 ring-1 ring-gold-500/60 transition hover:brightness-110"
+                >
                   {myPhoto ? (
-                    <img src={myPhoto} alt="" className="h-full w-full object-cover" />
+                    <img src={myPhoto} alt="" className="h-full w-full rounded-full object-cover" />
                   ) : (
                     initials(myConfirmation.student_name)
                   )}
-                </span>
+                  <span className="absolute -bottom-1 -right-1 rounded-full bg-ink-950 p-0.5 ring-1 ring-gold-500/60">
+                    <Camera className="h-2.5 w-2.5 text-gold-300" />
+                  </span>
+                </button>
                 <span className="max-w-[11rem] truncate">{myConfirmation.student_name}</span>
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-gold-400" />
                 <span className="rounded-full bg-ink-950/70 px-2 py-0.5 text-[11px] font-bold tabular-nums text-gold-300">
