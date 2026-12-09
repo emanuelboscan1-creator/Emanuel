@@ -871,6 +871,76 @@ async function checkGoogleAndAvatar() {
   }
 }
 
+/* ------------- Escenario 9: perfil del compañero y foto en grande ---------- */
+
+async function checkPeopleProfiles() {
+  const server = await startServer(3119);
+  try {
+    const { base } = server;
+    const tinyAvatar =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+
+    const registered = await api(base, '/api/account/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: 'perfil@dojo.test',
+        password: 'clave-segura',
+        name: 'Ana Perfil',
+        age: 12,
+        category: 'Infantiles',
+        belt: 'Amarillo',
+        avatar: tinyAvatar,
+      }),
+    });
+    assert.equal(registered.status, 201, 'se crea la cuenta del compañero');
+    const userId = registered.body.user.id;
+
+    // Al tocar a un compañero se ve su perfil del dojo, nunca su correo.
+    const person = await api(base, `/api/people/${userId}`);
+    assert.equal(person.status, 200, 'el perfil público se puede abrir');
+    assert.equal(person.body.person.name, 'Ana Perfil', 'muestra el nombre');
+    assert.equal(person.body.person.age, 12, 'muestra la edad');
+    assert.equal(person.body.person.category, 'Infantiles', 'muestra la categoría');
+    assert.equal(person.body.person.belt, 'Amarillo', 'muestra el cinturón');
+    assert.equal(person.body.person.avatar, tinyAvatar, 'trae la foto para verla en grande');
+    assert.equal(person.body.person.email, undefined, 'el correo nunca se publica');
+    assert.equal(
+      person.body.person.password_hash,
+      undefined,
+      'la contraseña nunca se publica',
+    );
+
+    const missing = await api(base, '/api/people/00000000-0000-4000-8000-000000000000');
+    assert.equal(missing.status, 404, 'un perfil inexistente avisa sin romper la app');
+    const invalid = await api(base, '/api/people/no-es-un-id');
+    assert.equal(invalid.status, 400, 'un identificador inválido se rechaza');
+
+    // Una confirmación hecha antes de tener cuenta recupera su foto por nombre.
+    const classes = await api(base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
+    const target = classes.body.classes[0];
+    const old = await api(base, '/api/confirmations', {
+      method: 'POST',
+      headers: { 'x-owner-token': PHONE_A },
+      body: JSON.stringify({
+        class_id: target.id,
+        student_name: 'Ana Perfil',
+        owner_token: PHONE_A,
+      }),
+    });
+    assert.equal(old.status, 201, 'se confirma sin cuenta abierta');
+
+    const list = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`, {
+      headers: { 'x-owner-token': PHONE_A, 'x-user-token': registered.body.token },
+    });
+    const mine = (list.body.confirmations ?? []).find((row) => row.student_name === 'Ana Perfil');
+    assert.ok(mine, 'la confirmación sigue en la lista');
+    assert.equal(mine.avatar, tinyAvatar, 'el círculo muestra la foto de su perfil');
+    assert.equal(mine.user_id, userId, 'queda vinculada a la cuenta para abrir su perfil');
+  } finally {
+    await server.stop();
+  }
+}
+
 try {
   // Detección del aviso de tabla inexistente frente a un error de conexión.
   assert.equal(
@@ -899,6 +969,8 @@ try {
   console.log('Escenario 7 (cuentas): correo, nombre, edad, categoría, cinturón y foto de perfil.');
   await checkGoogleAndAvatar();
   console.log('Escenario 8 (Google y foto): botón solo si está configurado y foto en la lista.');
+  await checkPeopleProfiles();
+  console.log('Escenario 9 (perfiles): perfil público sin correo y foto en el círculo.');
   console.log('API del dojo: todas las comprobaciones pasaron.');
 } catch (error) {
   console.error('FALLO en la prueba de la API:', error.message);
