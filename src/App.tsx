@@ -7,14 +7,26 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  UserRound,
   Users,
 } from 'lucide-react';
+import AccountModal, { type AccountDraft } from '@/components/AccountModal';
+import ProfileCard from '@/components/ProfileCard';
 import ClassCard from '@/components/ClassCard';
 import ConfirmModal from '@/components/ConfirmModal';
 import DojoEmblem from '@/components/DojoEmblem';
 import EventCard from '@/components/EventCard';
 import EventFormModal from '@/components/EventFormModal';
 import EventSignupModal from '@/components/EventSignupModal';
+import {
+  fetchAccount,
+  loginAccount,
+  logoutAccount,
+  registerAccount,
+  updateAccount,
+  type AccountProfile,
+  type AccountUser,
+} from '@/lib/account';
 import InstallAppButton from '@/components/InstallAppButton';
 import InstructorPanel from '@/components/InstructorPanel';
 import type { ClassConfirmation, DojoClass, DojoEvent, EventSignup } from '@/lib/supabase';
@@ -69,6 +81,14 @@ function countdownLabel(minutes: number): string {
   return `${h} h ${m} min`;
 }
 
+type Tab = 'classes' | 'events' | 'profile';
+
+const TAB_HASHES: Record<Tab, string> = {
+  classes: '#clases',
+  events: '#eventos',
+  profile: '#perfil',
+};
+
 export default function App() {
   const [classes, setClasses] = useState<DojoClass[]>([]);
   const [confirmations, setConfirmations] = useState<ClassConfirmation[]>([]);
@@ -82,14 +102,16 @@ export default function App() {
   const [cardBusy, setCardBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
-  // Apartados de la app: las clases de siempre y los eventos del dojo.
-  const [tab, setTab] = useState<'classes' | 'events'>(() =>
-    window.location.hash === '#eventos' ? 'events' : 'classes',
-  );
+  // Apartados de la app: las clases de siempre, los eventos y el perfil del alumno.
+  const [tab, setTab] = useState<Tab>(() => {
+    if (window.location.hash === '#eventos') return 'events';
+    if (window.location.hash === '#perfil') return 'profile';
+    return 'classes';
+  });
 
-  function changeTab(next: 'classes' | 'events') {
+  function changeTab(next: Tab) {
     setTab(next);
-    const hash = next === 'events' ? '#eventos' : '#clases';
+    const hash = TAB_HASHES[next];
     if (window.location.hash !== hash) {
       window.history.replaceState(null, '', hash);
     }
@@ -106,10 +128,32 @@ export default function App() {
   const [eventBusy, setEventBusy] = useState(false);
   const [eventError, setEventError] = useState<string | null>(null);
 
+  // Cuenta del alumno: correo, datos del dojo y foto de perfil.
+  const [account, setAccount] = useState<AccountUser | null>(null);
+  const [accountLoading, setAccountLoading] = useState(true);
+  const [accountModal, setAccountModal] = useState<'register' | 'login' | 'edit' | null>(null);
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [accountError, setAccountError] = useState<string | null>(null);
+
   // Mantiene al día los cierres (17:00 para confirmar, 16:40 para cancelar).
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(timer);
+  }, []);
+
+  // Recuerda la cuenta que ya entró en este teléfono.
+  useEffect(() => {
+    let active = true;
+    void fetchAccount()
+      .then((user) => {
+        if (active) setAccount(user);
+      })
+      .finally(() => {
+        if (active) setAccountLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const load = useCallback(async (showSpinner = true) => {
@@ -343,6 +387,66 @@ export default function App() {
     }
   }
 
+  /* ------------------------------- cuenta ------------------------------- */
+
+  async function handleAccountSubmit(draft: AccountDraft) {
+    setAccountBusy(true);
+    setAccountError(null);
+    try {
+      if (accountModal === 'login') {
+        const user = await loginAccount(draft.email, draft.password);
+        setAccount(user);
+        setAccountModal(null);
+        setToast(`Ossu, ${user.name}. Bienvenido a tu perfil.`);
+        return;
+      }
+
+      const profile: AccountProfile = {
+        name: draft.name,
+        age: Number(draft.age),
+        category: draft.category,
+        belt: draft.belt,
+        avatar: draft.avatar,
+      };
+
+      if (accountModal === 'edit') {
+        const user = await updateAccount(
+          draft.password.trim() ? { ...profile, password: draft.password } : profile,
+        );
+        setAccount(user);
+        setAccountModal(null);
+        setToast('Tus datos quedaron guardados.');
+        return;
+      }
+
+      const user = await registerAccount({
+        ...profile,
+        email: draft.email,
+        password: draft.password,
+      });
+      setAccount(user);
+      setAccountModal(null);
+      setToast(`Bienvenido al dojo, ${user.name}. Tu perfil está listo.`);
+    } catch (error) {
+      setAccountError(error instanceof Error ? error.message : 'No pudimos guardar tu cuenta.');
+    } finally {
+      setAccountBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    setAccountBusy(true);
+    try {
+      await logoutAccount();
+      setAccount(null);
+      setToast('Cerraste sesión en este teléfono.');
+    } catch {
+      setToast('No pudimos cerrar la sesión. Inténtalo de nuevo.');
+    } finally {
+      setAccountBusy(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-ink-950 text-ink-100">
       <header className="sticky top-0 z-30 border-b border-gold-500/25 bg-ink-950/95 backdrop-blur">
@@ -377,7 +481,7 @@ export default function App() {
       <main className="relative mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         <div className="dojo-grid pointer-events-none absolute inset-0 -z-10 opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent_60%)]" />
 
-        <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-gold-500/25 bg-ink-900/70 p-1.5">
+        <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-gold-500/25 bg-ink-900/70 p-1.5">
           <button
             type="button"
             onClick={() => changeTab('classes')}
@@ -415,7 +519,50 @@ export default function App() {
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => changeTab('profile')}
+            aria-pressed={tab === 'profile'}
+            aria-label="Mi perfil"
+            className={`inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 font-display text-sm font-bold uppercase tracking-[0.14em] transition ${
+              tab === 'profile'
+                ? 'bg-gradient-to-r from-gold-600 to-gold-400 text-ink-950 shadow shadow-gold-900/30'
+                : 'text-ink-300 hover:bg-gold-500/10 hover:text-gold-200'
+            }`}
+          >
+            {account?.avatar ? (
+              <img
+                src={account.avatar}
+                alt=""
+                className="h-5 w-5 rounded-full object-cover ring-1 ring-gold-500/50"
+              />
+            ) : (
+              <UserRound className="h-4 w-4" />
+            )}
+            Perfil
+          </button>
         </div>
+
+        {tab === 'profile' && (
+          <ProfileCard
+            user={account}
+            loading={accountLoading}
+            busy={accountBusy}
+            onRegister={() => {
+              setAccountError(null);
+              setAccountModal('register');
+            }}
+            onLogin={() => {
+              setAccountError(null);
+              setAccountModal('login');
+            }}
+            onEdit={() => {
+              setAccountError(null);
+              setAccountModal('edit');
+            }}
+            onLogout={() => void handleLogout()}
+          />
+        )}
 
         {tab === 'classes' && (
           <>
@@ -628,12 +775,26 @@ export default function App() {
         </footer>
       </main>
 
+      {accountModal && (
+        <AccountModal
+          mode={accountModal}
+          user={account}
+          busy={accountBusy}
+          error={accountError}
+          onSubmit={(draft) => void handleAccountSubmit(draft)}
+          onClose={() => {
+            setAccountModal(null);
+            setAccountError(null);
+          }}
+        />
+      )}
+
       {modalOpen && (
         <ConfirmModal
           key={preselectedClass?.id ?? 'new'}
           classes={openClasses}
           preselected={preselectedClass}
-          savedName={myName}
+          savedName={myName ?? account?.name ?? null}
           busy={modalBusy}
           error={modalError}
           onConfirm={handleConfirm}
@@ -660,7 +821,7 @@ export default function App() {
       {signupTarget && (
         <EventSignupModal
           event={signupTarget}
-          savedName={myName}
+          savedName={myName ?? account?.name ?? null}
           busy={eventBusy}
           error={eventError}
           onSubmit={(name) => handleEventSignup(signupTarget, name)}
