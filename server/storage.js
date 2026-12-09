@@ -13,13 +13,13 @@ import { ensureSchema, isMissingTableError } from './migrate.js';
  *
  * Interfaz: mode, init(), describe(), getTimeZone(), setTimeZone(tz),
  * listConfirmations(classIds), getConfirmation(id),
- * addConfirmation({ class_id, student_name, owner_token }), removeConfirmation(id),
+ * addConfirmation({ class_id, student_name, owner_token, user_id }), removeConfirmation(id),
  * listEvents(), getEvent(id), addEvent({...}), removeEvent(id),
  * listEventSignups(eventIds), getEventSignup(id),
  * addEventSignup({ event_id, student_name, owner_token }), removeEventSignup(id),
  * findUserByEmail(email), getUser(id), createUser({...}), updateUser(id, fields),
  * createSession({ token_hash, user_id, expires_at }), getSession(token_hash),
- * deleteSession(token_hash).
+ * deleteSession(token_hash), listUsersByIds(ids).
  */
 
 const CONFIRMATIONS_TABLE = 'dojo_confirmations';
@@ -27,7 +27,8 @@ const SETTINGS_TABLE = 'dojo_settings';
 const EVENTS_TABLE = 'dojo_events';
 const SIGNUPS_TABLE = 'dojo_event_signups';
 const TIMEZONE_KEY = 'timezone';
-const SELECT_COLUMNS = 'select=id,class_id,student_name,created_at,owner_token';
+const SELECT_COLUMNS =
+  'select=id,class_id,student_name,created_at,owner_token,user_id';
 const EVENT_COLUMNS =
   'select=id,kind,title,event_date,start_hour,start_minute,info,image_url,created_at';
 const SIGNUP_COLUMNS = 'select=id,event_id,student_name,created_at,owner_token';
@@ -123,7 +124,9 @@ function createSupabaseBackend({ url, key }) {
     async init() {
       // Comprobamos que la tabla y la columna del dueño existan antes de usarlas;
       // si no, se crean (ver ensureSchema) o se usa el respaldo local.
-      await call(`${CONFIRMATIONS_TABLE}?select=id,owner_token&limit=1`);
+      // Pedimos user_id a propósito: si la tabla es de una versión anterior sin
+      // el vínculo con la cuenta, el error dispara la migración que la agrega.
+      await call(`${CONFIRMATIONS_TABLE}?select=id,owner_token,user_id&limit=1`);
       await call(`${SETTINGS_TABLE}?select=key&limit=1`);
       // Los eventos también: si faltan, ensureSchema los crea al arrancar.
       // Pedimos image_url a propósito: si la tabla existe pero es de una versión
@@ -175,11 +178,18 @@ function createSupabaseBackend({ url, key }) {
       return rows?.[0] ?? null;
     },
 
-    async addConfirmation({ class_id, student_name, owner_token }) {
+    async addConfirmation({ class_id, student_name, owner_token, user_id }) {
       const rows = await call(CONFIRMATIONS_TABLE, {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
-        body: JSON.stringify([{ class_id, student_name, owner_token: owner_token ?? null }]),
+        body: JSON.stringify([
+          {
+            class_id,
+            student_name,
+            owner_token: owner_token ?? null,
+            user_id: user_id ?? null,
+          },
+        ]),
       });
       return rows?.[0] ?? null;
     },
@@ -265,6 +275,14 @@ function createSupabaseBackend({ url, key }) {
     async getUser(id) {
       const rows = await call(`${USERS_TABLE}?${USER_COLUMNS}&id=eq.${encodeURIComponent(id)}`);
       return rows?.[0] ?? null;
+    },
+
+    async listUsersByIds(ids) {
+      const list = (Array.isArray(ids) ? ids : []).filter(Boolean);
+      if (list.length === 0) return [];
+      const filter = list.map((id) => encodeURIComponent(id)).join(',');
+      const rows = await call(`${USERS_TABLE}?select=id,name,avatar&id=in.(${filter})`);
+      return Array.isArray(rows) ? rows : [];
     },
 
     async createUser({ email, password_hash, name, age, category, belt, avatar }) {
@@ -411,6 +429,13 @@ function createFileBackend() {
       return store.timeZone;
     },
 
+    async listUsersByIds(ids) {
+      const wanted = new Set(ids ?? []);
+      return store.users
+        .filter((row) => wanted.has(row.id))
+        .map((row) => ({ id: row.id, name: row.name, avatar: row.avatar ?? '' }));
+    },
+
     async setTimeZone(timeZone) {
       store.timeZone = timeZone;
       await persist();
@@ -427,12 +452,13 @@ function createFileBackend() {
       return store.confirmations.find((row) => row.id === id) ?? null;
     },
 
-    async addConfirmation({ class_id, student_name, owner_token }) {
+    async addConfirmation({ class_id, student_name, owner_token, user_id }) {
       const confirmation = {
         id: crypto.randomUUID(),
         class_id,
         student_name,
         owner_token: owner_token ?? null,
+        user_id: user_id ?? null,
         created_at: new Date().toISOString(),
       };
       store.confirmations.push(confirmation);

@@ -26,6 +26,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS dojo_confirmations_student_unique
 CREATE INDEX IF NOT EXISTS dojo_confirmations_class_idx
   ON dojo_confirmations (class_id);
 
+-- Cuenta de la persona que confirmó: con ella se muestra su foto de perfil en
+-- el círculo de la lista de confirmados.
+ALTER TABLE dojo_confirmations ADD COLUMN IF NOT EXISTS user_id uuid;
+
+CREATE INDEX IF NOT EXISTS dojo_confirmations_user_idx
+  ON dojo_confirmations (user_id);
+
 CREATE TABLE IF NOT EXISTS dojo_settings (
   key text PRIMARY KEY,
   value text NOT NULL,
