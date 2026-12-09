@@ -1,4 +1,4 @@
-import { Clock, Lock, Users, X } from 'lucide-react';
+import { Clock, Lock, Users } from 'lucide-react';
 import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
 import {
   classDisplayName,
@@ -12,10 +12,9 @@ import {
 interface InstructorPanelProps {
   classes: DojoClass[];
   confirmations: ClassConfirmation[];
-  onRemove: (confirmation: ClassConfirmation) => void;
 }
 
-export default function InstructorPanel({ classes, confirmations, onRemove }: InstructorPanelProps) {
+export default function InstructorPanel({ classes, confirmations }: InstructorPanelProps) {
   if (classes.length === 0) return null;
 
   return (
@@ -29,8 +28,7 @@ export default function InstructorPanel({ classes, confirmations, onRemove }: In
             Lista del sensei
           </h2>
           <p className="text-sm text-ink-400">
-            Alumnos confirmados, con la hora de su confirmación. Cada alumno solo puede cancelar la
-            suya.
+            Alumnos confirmados, con la hora de su confirmación.
           </p>
         </div>
       </div>
@@ -93,16 +91,6 @@ export default function InstructorPanel({ classes, confirmations, onRemove }: In
                         {formatConfirmationTime(c.created_at)}
                       </span>
                       <span className="shrink-0 text-[10px] tabular-nums text-ink-600">#{i + 1}</span>
-                      {c.mine && (
-                        <button
-                          type="button"
-                          onClick={() => onRemove(c)}
-                          title="Cancelar mi asistencia"
-                          className="shrink-0 rounded p-1 text-ink-600 transition hover:bg-vermilion-600/15 hover:text-vermilion-400"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      )}
                     </li>
                   ))}
                 </ul>
