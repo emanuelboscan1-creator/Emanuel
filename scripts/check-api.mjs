@@ -804,6 +804,73 @@ async function checkAccounts() {
   }
 }
 
+/* ------------- Escenario 8: Google y foto de perfil en la lista ------------- */
+
+async function checkGoogleAndAvatar() {
+  // Sin GOOGLE_CLIENT_ID el botón no aparece y Google no abre sesiones.
+  const server = await startServer(3118, { GOOGLE_CLIENT_ID: '' });
+  try {
+    const { base } = server;
+
+    const config = await api(base, '/api/account/google');
+    assert.equal(config.status, 200, 'la app informa si Google está configurado');
+    assert.equal(config.body.enabled, false, 'sin identificador el botón de Google no aparece');
+    assert.equal(config.body.client_id, '', 'sin identificador no se inventa uno');
+
+    const closed = await api(base, '/api/account/google', {
+      method: 'POST',
+      body: JSON.stringify({ credential: 'token.inventado.123' }),
+    });
+    assert.equal(closed.status, 503, 'sin configurar, Google no abre sesiones');
+
+    // Una cuenta con foto que confirma una clase: el círculo muestra su foto.
+    const tinyAvatar =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+    const registered = await api(base, '/api/account/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: 'foto@dojo.test',
+        password: 'clave-segura',
+        name: 'Luis Foto',
+        age: 15,
+        category: 'Juveniles',
+        belt: 'Verde',
+        avatar: tinyAvatar,
+      }),
+    });
+    assert.equal(registered.status, 201, 'se crea la cuenta con foto');
+
+    const classes = await api(base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
+    const target = classes.body.classes[0];
+
+    const confirmed = await api(base, '/api/confirmations', {
+      method: 'POST',
+      headers: { 'x-owner-token': PHONE_A, 'x-user-token': registered.body.token },
+      body: JSON.stringify({
+        class_id: target.id,
+        student_name: 'Luis Foto',
+        owner_token: PHONE_A,
+      }),
+    });
+    assert.equal(confirmed.status, 201, 'se confirma con la cuenta abierta');
+
+    const list = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`, {
+      headers: { 'x-owner-token': PHONE_A },
+    });
+    const mine = (list.body.confirmations ?? []).find((row) => row.student_name === 'Luis Foto');
+    assert.ok(mine, 'la confirmación aparece en la lista de la clase');
+    assert.equal(mine.avatar, tinyAvatar, 'el círculo de la lista trae la foto del perfil');
+    assert.equal(
+      mine.user_id,
+      registered.body.user.id,
+      'la confirmación queda vinculada a la cuenta',
+    );
+    assert.equal(mine.owner_token, undefined, 'el token del teléfono nunca sale del servidor');
+  } finally {
+    await server.stop();
+  }
+}
+
 try {
   // Detección del aviso de tabla inexistente frente a un error de conexión.
   assert.equal(
@@ -830,6 +897,8 @@ try {
   console.log('Escenario 6 (eventos): el sensei publica y los alumnos se postulan con cupos libres.');
   await checkAccounts();
   console.log('Escenario 7 (cuentas): correo, nombre, edad, categoría, cinturón y foto de perfil.');
+  await checkGoogleAndAvatar();
+  console.log('Escenario 8 (Google y foto): botón solo si está configurado y foto en la lista.');
   console.log('API del dojo: todas las comprobaciones pasaron.');
 } catch (error) {
   console.error('FALLO en la prueba de la API:', error.message);
