@@ -978,7 +978,11 @@ async function checkResetAll() {
     assert.equal(event.status, 201, 'se publica un evento antes de borrar');
     const signup = await api(base, `/api/events/${event.body.event.id}/signups`, {
       method: 'POST',
-      body: JSON.stringify({ name: 'Emanuel Busca' }),
+      body: JSON.stringify({
+        student_name: 'Emanuel Busca',
+        owner_token: PHONE_A,
+        tz: TZ,
+      }),
     });
     assert.equal(signup.status, 201, 'un alumno se postula al evento');
 
