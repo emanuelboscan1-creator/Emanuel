@@ -883,7 +883,6 @@ export default function App() {
           <InstructorPanel
             classes={classes}
             confirmations={confirmations}
-            onRemove={handleCancel}
           />
         )}
 
