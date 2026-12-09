@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Lock, X } from 'lucide-react';
 import type { DojoClass } from '@/lib/supabase';
 import {
-  CANCEL_CUTOFF_LABEL,
   CONFIRM_CUTOFF_LABEL,
   classDisplayName,
   classHourRange,
@@ -144,8 +143,7 @@ export default function ConfirmModal({
               {busy ? 'Confirmando…' : 'Confirmar asistencia'}
             </button>
             <p className="mt-3 text-center text-[11px] text-ink-500">
-              Confirmar hasta las {CONFIRM_CUTOFF_LABEL} del día de la clase; para cancelar tienes
-              hasta las {CANCEL_CUTOFF_LABEL}.
+              Confirmar hasta las {CONFIRM_CUTOFF_LABEL} del día de la clase.
             </p>
           </form>
         )}
