@@ -386,7 +386,8 @@ export default function App() {
     }
   }
 
-  async function handleDeleteEvent(event: DojoEvent) {    if (!teacherPin) {
+  async function handleDeleteEvent(event: DojoEvent) {
+    if (!teacherPin) {
       setToast('Escribe el código del sensei para borrar un evento.');
       setEventFormOpen(true);
       return;
@@ -405,6 +406,25 @@ export default function App() {
           ? error.message
           : 'No pudimos borrar el evento. Inténtalo de nuevo.',
       );
+    } finally {
+      setEventBusy(false);
+    }
+  }
+
+  // Deja la app limpia: borra todas las confirmaciones y los eventos publicados.
+  async function handleClearAll(pin: string) {
+    setEventBusy(true);
+    try {
+      const cleared = await clearAllData(pin);
+      localStorage.setItem(TEACHER_PIN_KEY, pin);
+      setTeacherPin(pin);
+      await load(false);
+      await reloadEvents();
+      const partes = [
+        `${cleared.confirmations} ${cleared.confirmations === 1 ? 'confirmación' : 'confirmaciones'}`,
+        `${cleared.events} ${cleared.events === 1 ? 'evento' : 'eventos'}`,
+      ];
+      setToast(`Listo, borramos ${partes.join(' y ')}.`);
     } finally {
       setEventBusy(false);
     }
@@ -853,6 +873,8 @@ export default function App() {
             classes={classes}
             confirmations={confirmations}
             onRemove={handleCancel}
+            onClearAll={handleClearAll}
+            clearing={eventBusy}
           />
         )}
 
@@ -861,6 +883,7 @@ export default function App() {
             空手道 · Disciplina y respeto
           </p>
           <p className="mt-1 text-xs text-ink-600">Dojo Kemono · Sensei Felipe</p>
+          <p className="mt-1 text-[10px] uppercase tracking-[0.2em] text-ink-700">{APP_VERSION}</p>
         </footer>
       </main>
 
