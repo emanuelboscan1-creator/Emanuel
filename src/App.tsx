@@ -134,6 +134,33 @@ export default function App() {
     })();
   }, []);
 
+  /**
+   * Entrar con Google: el servidor ya comprobó el token firmado y devolvió la
+   * sesión, así que aquí solo se guarda la cuenta y se avisa al alumno.
+   */
+  async function handleGoogle(credential: string) {
+    setAccountBusy(true);
+    setAccountError(null);
+    try {
+      const result = await loginWithGoogle(credential);
+      setAccount(result.user);
+      setAccountModal(null);
+      setToast(
+        result.needsProfile
+          ? `Ossu, ${result.user.name}. Toca "Editar mis datos" para completar edad, categoría y cinturón.`
+          : `Ossu, ${result.user.name}. Bienvenido a tu perfil.`,
+      );
+    } catch (error) {
+      setAccountError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'No pudimos entrar con Google. Inténtalo de nuevo.',
+      );
+    } finally {
+      setAccountBusy(false);
+    }
+  }
+
   // Eventos: torneos, exámenes de grado y convivencias.
   const [events, setEvents] = useState<DojoEvent[]>([]);
   const [eventSignups, setEventSignups] = useState<EventSignup[]>([]);
