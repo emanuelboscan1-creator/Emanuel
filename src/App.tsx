@@ -612,7 +612,7 @@ export default function App() {
           </section>
         )}
 
-        {!loading && !loadError && (
+        {!loading && !loadError && tab === 'classes' && (
           <InstructorPanel
             classes={classes}
             confirmations={confirmations}

@@ -1,13 +1,16 @@
+import { useEffect, useState } from 'react';
 import {
   CalendarDays,
   CheckCircle2,
   Clock,
   Info,
   Loader2,
+  Maximize2,
   Trash2,
   UserMinus,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import type { DojoEvent, EventSignup } from '@/lib/supabase';
 import { formatClassDate, formatConfirmationTime, initials } from '@/lib/format';
@@ -41,6 +44,16 @@ export default function EventCard({
   const { weekday, date, time } = formatClassDate(event.starts_at);
   const mine = signups.find((signup) => signup.mine) ?? null;
   const total = signups.length;
+  const [photoOpen, setPhotoOpen] = useState(false);
+
+  useEffect(() => {
+    if (!photoOpen) return;
+    const onKey = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === 'Escape') setPhotoOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [photoOpen]);
 
   return (
     <article
@@ -52,12 +65,50 @@ export default function EventCard({
 
       {event.image_url && (
         <div className="-mx-5 -mt-5 mb-4 overflow-hidden rounded-t-2xl border-b border-ink-800 bg-ink-950">
+          <button
+            type="button"
+            onClick={() => setPhotoOpen(true)}
+            aria-label={`Ver la foto completa del evento ${event.title}`}
+            className="group relative block w-full cursor-zoom-in"
+          >
+            <img
+              src={event.image_url}
+              alt="Foto del evento"
+              loading="lazy"
+              className="h-44 w-full object-cover transition duration-200 group-hover:brightness-110"
+            />
+            <span className="pointer-events-none absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-ink-950/85 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-gold-200 ring-1 ring-inset ring-gold-500/40">
+              <Maximize2 className="h-3 w-3" /> Ver completa
+            </span>
+          </button>
+        </div>
+      )}
+
+      {photoOpen && event.image_url && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Foto completa del evento ${event.title}`}
+          onClick={() => setPhotoOpen(false)}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-ink-950/95 p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setPhotoOpen(false)}
+            aria-label="Cerrar la imagen"
+            className="absolute right-4 top-4 rounded-full border border-gold-500/40 bg-ink-900/80 p-2 text-gold-200 transition hover:bg-gold-500/15"
+          >
+            <X className="h-5 w-5" />
+          </button>
           <img
             src={event.image_url}
-            alt="Foto del evento"
-            loading="lazy"
-            className="h-44 w-full object-cover"
+            alt={`Foto completa del evento ${event.title}`}
+            onClick={(clickEvent) => clickEvent.stopPropagation()}
+            className="max-h-[82vh] w-auto max-w-full rounded-xl object-contain shadow-2xl shadow-black/60"
           />
+          <p className="max-w-md text-center text-xs text-ink-400">
+            Toca fuera de la foto para cerrarla.
+          </p>
         </div>
       )}
 
