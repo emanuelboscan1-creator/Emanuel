@@ -693,11 +693,66 @@ async function handleApi(request, response, url) {
     return true;
   }
 
+  // Perfil público de un alumno: solo los datos del dojo (nombre, edad,
+  // categoría, cinturón y foto). El correo y la contraseña nunca salen de aquí.
+  if (pathname.startsWith('/api/people/') && request.method === 'GET') {
+    const id = decodeURIComponent(pathname.slice('/api/people/'.length));
+    if (!/^[0-9a-fA-F-]{36}$/.test(id)) {
+      sendJson(response, 400, { error: 'Ese perfil no existe.' });
+      return true;
+    }
+    let user = null;
+    try {
+      user = await storage.getUser(id);
+    } catch (error) {
+      console.warn('[cuentas] no se pudo leer el perfil:', error.message);
+    }
+    if (!user) {
+      sendJson(response, 404, { error: 'Ese perfil ya no está disponible.' });
+      return true;
+    }
+    sendJson(response, 200, {
+      person: {
+        id: user.id,
+        name: user.name ?? '',
+        age: Number(user.age) || 0,
+        category: user.category ?? '',
+        belt: user.belt ?? '',
+        avatar: user.avatar ?? '',
+      },
+    });
+    return true;
+  }
+
   if (pathname === '/api/confirmations' && request.method === 'GET') {
     const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
     const classIds = activeClasses(timeZone).map((row) => row.id);
     const ownerToken = readOwnerToken(request, url);
     const rows = await storage.listConfirmations(classIds);
+
+    // Cuenta abierta en este teléfono: sirve para saber cuáles confirmaciones
+    // son mías y para ponerle foto a las que hice antes de tener cuenta (se
+    // vinculan por nombre exacto, el mismo respaldo que usa "mine").
+    let viewer = null;
+    try {
+      viewer = await sessionUser(request, url);
+    } catch {
+      viewer = null;
+    }
+    const viewerName = normalizeName(viewer?.name ?? '');
+    if (viewer && viewerName) {
+      for (const row of rows) {
+        if (row.user_id) continue;
+        if (normalizeName(row.student_name) !== viewerName) continue;
+        row.user_id = viewer.id;
+        try {
+          await storage.attachConfirmationUser(row.id, viewer.id);
+        } catch (error) {
+          console.warn('[cuentas] no se pudo vincular una confirmación con su cuenta:', error.message);
+        }
+      }
+    }
+
     // Foto de perfil de quien confirmó: así el círculo de la lista muestra su cara.
     const userIds = [...new Set(rows.map((row) => row.user_id).filter(Boolean))];
     let avatars = new Map();
