@@ -1,7 +1,6 @@
 import { Camera, CheckCircle2, Clock, Lock, MapPin, User, Users } from 'lucide-react';
 import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
 import {
-  CANCEL_CUTOFF_LABEL,
   CONFIRM_CUTOFF_LABEL,
   classDisplayName,
   classHourRange,
@@ -17,14 +16,12 @@ interface ClassCardProps {
   /** Foto de la cuenta abierta: se usa si la confirmación aún no está vinculada. */
   myAvatar?: string | null;
   closed: boolean;
-  cancelClosed: boolean;
   onConfirm: (dojoClass: DojoClass) => void;
-  onCancel: (confirmation: ClassConfirmation) => void;
   /** Ver el perfil del alumno que confirmó. */
   onOpenPerson: (confirmation: ClassConfirmation) => void;
   /** Ver la foto de perfil en grande. */
   onOpenPhoto: (confirmation: ClassConfirmation) => void;
-  /** Cambiar mi propia foto de perfil desde el bloque de cancelar. */
+  /** Cambiar mi propia foto de perfil desde mi confirmación. */
   onEditPhoto?: () => void;
   busy: boolean;
 }
@@ -35,9 +32,7 @@ export default function ClassCard({
   myName,
   myAvatar,
   closed,
-  cancelClosed,
   onConfirm,
-  onCancel,
   onOpenPerson,
   onOpenPhoto,
   onEditPhoto,
@@ -217,21 +212,6 @@ export default function ClassCard({
                   a las {formatConfirmationTime(myConfirmation.created_at)}
                 </span>
               </span>
-              {cancelClosed ? (
-                <span className="inline-flex items-center gap-1.5 text-xs text-ink-400">
-                  <Lock className="h-3.5 w-3.5" />
-                  Ya no se puede cancelar ({CANCEL_CUTOFF_LABEL})
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onCancel(myConfirmation)}
-                  className="rounded-lg border border-ink-700 px-3.5 py-2 text-xs font-semibold uppercase tracking-wider text-ink-300 transition hover:border-vermilion-500 hover:bg-vermilion-600/10 hover:text-vermilion-300 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Cancelar asistencia
-                </button>
-              )}
             </div>
           ) : closed ? (
             <div className="flex items-center gap-2 rounded-xl border border-ink-800 bg-ink-950/60 px-4 py-3 text-sm text-ink-400">
