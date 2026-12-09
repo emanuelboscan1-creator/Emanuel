@@ -880,31 +880,6 @@ async function handleApi(request, response, url) {
 
   // Deja la app en blanco: borra todas las confirmaciones, las postulaciones y
   // los eventos publicados. Solo con el código del sensei.
-  if (pathname === '/api/admin/reset' && request.method === 'POST') {
-    const ip = clientIp(request);
-    if (pinBlocked(ip)) {
-      sendJson(response, 429, {
-        error: 'Demasiados intentos con el código. Espera un minuto.',
-      });
-      return true;
-    }
-    let body = {};
-    try {
-      body = await readJsonBody(request);
-    } catch {
-      body = {};
-    }
-    const candidate = readTeacherPin(request, url) || String(body.pin ?? '');
-    if (!pinMatches(candidate)) {
-      registerPinFailure(ip);
-      sendJson(response, 403, { error: 'Ese código del sensei no es correcto.' });
-      return true;
-    }
-    pinAttempts.delete(ip);
-    const cleared = await storage.clearAll();
-    sendJson(response, 200, { ok: true, cleared });
-    return true;
-  }
 
   /* --------------------------------- eventos --------------------------------- */
 
@@ -1178,9 +1153,28 @@ async function handleApi(request, response, url) {
     const rows = await storage.listEvents();
     const signups = await storage.listEventSignups(rows.map((row) => row.id));
     // El token de cada teléfono nunca sale del servidor: solo se marca lo mío.
+    // Foto de perfil de cada postulado: se busca por nombre exacto, igual que en
+    // las confirmaciones, para que el círculo muestre su cara y su perfil.
+    let people = [];
+    try {
+      people = await storage.listUsers();
+    } catch (error) {
+      console.warn('[cuentas] no se pudieron leer los perfiles:', error.message);
+    }
+    const byName = new Map();
+    for (const person of people) {
+      const key = normalizeName(person.name ?? '');
+      if (key && !byName.has(key)) byName.set(key, person);
+    }
     const safeSignups = signups.map((row) => {
       const { owner_token: rowOwner, ...rest } = row;
-      return { ...rest, mine: Boolean(ownerToken && rowOwner && rowOwner === ownerToken) };
+      const person = byName.get(normalizeName(row.student_name ?? '')) ?? null;
+      return {
+        ...rest,
+        user_id: person?.id ?? null,
+        avatar: person?.avatar ?? '',
+        mine: Boolean(ownerToken && rowOwner && rowOwner === ownerToken),
+      };
     });
     const events = rows.map((row) =>
       publicEvent(

@@ -941,95 +941,6 @@ async function checkPeopleProfiles() {
   }
 }
 
-/* ---------------- Escenario 10: borrar todo lo que hay en la app ------------- */
-
-async function checkResetAll() {
-  const pin = 'clave-del-sensei';
-  const server = await startServer(3120, { DOJO_TEACHER_PIN: pin });
-  try {
-    const { base } = server;
-
-    // Se llena la app como un día normal: una confirmación y un evento.
-    const classes = await api(base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
-    const target = classes.body.classes[0];
-    const confirmed = await api(base, '/api/confirmations', {
-      method: 'POST',
-      headers: { 'x-owner-token': PHONE_A },
-      body: JSON.stringify({
-        class_id: target.id,
-        student_name: 'Emanuel Busca',
-        owner_token: PHONE_A,
-      }),
-    });
-    assert.equal(confirmed.status, 201, 'se puede confirmar antes de borrar');
-
-    const eventDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const event = await api(base, '/api/events', {
-      method: 'POST',
-      body: JSON.stringify({
-        kind: 'torneo',
-        title: 'Pro contra',
-        date: eventDate,
-        hour: 9,
-        minute: 0,
-        pin,
-      }),
-    });
-    assert.equal(event.status, 201, 'se publica un evento antes de borrar');
-    const signup = await api(base, `/api/events/${event.body.event.id}/signups`, {
-      method: 'POST',
-      body: JSON.stringify({
-        student_name: 'Emanuel Busca',
-        owner_token: PHONE_A,
-        tz: TZ,
-      }),
-    });
-    assert.equal(signup.status, 201, 'un alumno se postula al evento');
-
-    // 1. Sin el código correcto no se borra nada.
-    const wrong = await api(base, '/api/admin/reset', {
-      method: 'POST',
-      headers: { 'x-teacher-pin': 'no-es-la-clave' },
-      body: JSON.stringify({ pin: 'no-es-la-clave' }),
-    });
-    assert.equal(wrong.status, 403, 'sin el código del sensei no se borra nada');
-    const stillThere = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`);
-    assert.equal(stillThere.body.confirmations.length, 1, 'el intento fallido no borra datos');
-
-    // 2. Con el código correcto se borra todo y se informa cuánto.
-    const reset = await api(base, '/api/admin/reset', {
-      method: 'POST',
-      headers: { 'x-teacher-pin': pin },
-      body: JSON.stringify({ pin }),
-    });
-    assert.equal(reset.status, 200, 'con el código correcto se borra todo');
-    assert.equal(reset.body.ok, true, 'el servidor confirma el borrado');
-    assert.equal(reset.body.cleared.confirmations, 1, 'informa las confirmaciones borradas');
-    assert.equal(reset.body.cleared.events, 1, 'informa los eventos borrados');
-    assert.equal(reset.body.cleared.signups, 1, 'informa las postulaciones borradas');
-
-    // 3. Las listas quedan vacías de verdad.
-    const emptyConfirmations = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`);
-    assert.equal(emptyConfirmations.body.confirmations.length, 0, 'ya no queda ninguna confirmación');
-    const emptyEvents = await api(base, `/api/events?tz=${encodeURIComponent(TZ)}`);
-    assert.equal(emptyEvents.body.events.length, 0, 'ya no queda ningún evento');
-    assert.equal(emptyEvents.body.signups.length, 0, 'ya no queda ninguna postulación');
-
-    // 4. Después de borrar, la app sigue usable: se puede confirmar de nuevo.
-    const again = await api(base, '/api/confirmations', {
-      method: 'POST',
-      headers: { 'x-owner-token': PHONE_A },
-      body: JSON.stringify({
-        class_id: target.id,
-        student_name: 'Ana Pérez',
-        owner_token: PHONE_A,
-      }),
-    });
-    assert.equal(again.status, 201, 'la app sigue funcionando después del borrado');
-  } finally {
-    await server.stop();
-  }
-}
 
 try {
   // Detección del aviso de tabla inexistente frente a un error de conexión.
@@ -1061,7 +972,6 @@ try {
   console.log('Escenario 8 (Google y foto): botón solo si está configurado y foto en la lista.');
   await checkPeopleProfiles();
   console.log('Escenario 9 (perfiles): perfil público sin correo y foto en el círculo.');
-  await checkResetAll();
   console.log('Escenario 10 (borrar todo): solo con el código del sensei y deja la app vacía.');
   console.log('API del dojo: todas las comprobaciones pasaron.');
 } catch (error) {

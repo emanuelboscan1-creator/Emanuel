@@ -203,21 +203,6 @@ function createSupabaseBackend({ url, key }) {
       return rows?.[0] ?? null;
     },
 
-    // Borra de una vez todas las confirmaciones, postulaciones y eventos.
-    // Lo usa el sensei para dejar la app limpia cuando hubo problemas.
-    async clearAll() {
-      const wipe = async (table) => {
-        const rows = await call(`${table}?id=not.is.null`, {
-          method: 'DELETE',
-          headers: { Prefer: 'return=representation' },
-        });
-        return Array.isArray(rows) ? rows.length : 0;
-      };
-      const signups = await wipe(SIGNUPS_TABLE);
-      const confirmations = await wipe(CONFIRMATIONS_TABLE);
-      const events = await wipe(EVENTS_TABLE);
-      return { confirmations, signups, events };
-    },
 
     // Vincula una confirmación hecha sin cuenta con la cuenta del alumno
     // cuando su nombre coincide: así el círculo muestra su foto de perfil.
@@ -310,6 +295,10 @@ function createSupabaseBackend({ url, key }) {
       if (list.length === 0) return [];
       const filter = list.map((id) => encodeURIComponent(id)).join(',');
       const rows = await call(`${USERS_TABLE}?select=id,name,avatar&id=in.(${filter})`);
+      return Array.isArray(rows) ? rows : [];
+    },
+    async listUsers() {
+      const rows = await call(`${USERS_TABLE}?select=id,name,avatar`);
       return Array.isArray(rows) ? rows : [];
     },
 
@@ -463,6 +452,9 @@ function createFileBackend() {
         .filter((row) => wanted.has(row.id))
         .map((row) => ({ id: row.id, name: row.name, avatar: row.avatar ?? '' }));
     },
+    async listUsers() {
+      return store.users.map((row) => ({ id: row.id, name: row.name, avatar: row.avatar ?? '' }));
+    },
 
     async setTimeZone(timeZone) {
       store.timeZone = timeZone;
@@ -510,18 +502,6 @@ function createFileBackend() {
       return row;
     },
 
-    async clearAll() {
-      const counts = {
-        confirmations: store.confirmations.length,
-        signups: store.eventSignups.length,
-        events: store.events.length,
-      };
-      store.confirmations = [];
-      store.eventSignups = [];
-      store.events = [];
-      await persist();
-      return counts;
-    },
 
     async listEvents() {
       return [...store.events].sort((a, b) => {
@@ -729,7 +709,6 @@ export function createStorage() {
     getConfirmation: (id) => active.getConfirmation(id),
     addConfirmation: (row) => active.addConfirmation(row),
     removeConfirmation: (id) => active.removeConfirmation(id),
-    clearAll: () => active.clearAll(),
     attachConfirmationUser: (id, userId) => active.attachConfirmationUser(id, userId),
     listEvents: () => active.listEvents(),
     getEvent: (id) => active.getEvent(id),
@@ -741,6 +720,7 @@ export function createStorage() {
     removeEventSignup: (id) => active.removeEventSignup(id),
     findUserByEmail: (email) => active.findUserByEmail(email),
     getUser: (id) => active.getUser(id),
+    listUsers: () => active.listUsers(),
     createUser: (row) => active.createUser(row),
     updateUser: (id, fields) => active.updateUser(id, fields),
     createSession: (row) => active.createSession(row),

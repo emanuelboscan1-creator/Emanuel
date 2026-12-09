@@ -201,26 +201,6 @@ export async function removeEvent(id: string, teacherPin: string): Promise<void>
   });
 }
 
-/**
- * Borra de una vez todas las confirmaciones, las postulaciones y los eventos
- * publicados. Solo funciona con el código del sensei.
- */
-export async function clearAllData(
-  teacherPin: string,
-): Promise<{ confirmations: number; signups: number; events: number }> {
-  const data = await request<{
-    cleared?: { confirmations?: number; signups?: number; events?: number };
-  }>('/api/admin/reset', {
-    method: 'POST',
-    headers: { 'x-teacher-pin': teacherPin },
-    body: JSON.stringify({ pin: teacherPin }),
-  });
-  return {
-    confirmations: data.cleared?.confirmations ?? 0,
-    signups: data.cleared?.signups ?? 0,
-    events: data.cleared?.events ?? 0,
-  };
-}
 
 /**
  * Postula al alumno en un evento. Cupos libres: el servidor no limita cuántos
