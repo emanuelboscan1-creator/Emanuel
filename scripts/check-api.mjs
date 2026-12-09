@@ -936,7 +936,12 @@ async function checkPeopleProfiles() {
     assert.ok(mine, 'la confirmación sigue en la lista');
     assert.equal(mine.avatar, tinyAvatar, 'el círculo muestra la foto de su perfil');
     assert.equal(mine.user_id, userId, 'queda vinculada a la cuenta para abrir su perfil');
-  /* ---------------- Escenario 10: borrar todo lo que hay en la app ------------- */
+  } finally {
+    await server.stop();
+  }
+}
+
+/* ---------------- Escenario 10: borrar todo lo que hay en la app ------------- */
 
 async function checkResetAll() {
   const pin = 'clave-del-sensei';
