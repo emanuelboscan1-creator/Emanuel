@@ -1,8 +1,8 @@
 /* Service worker de Dojo Kemono: arranque rápido y uso sin conexión.
-   - Navegación: red primero, con respaldo en el shell guardado.
+   - Navegación: red primero (sin caché HTTP), con respaldo en el shell guardado.
    - Archivos con hash y recursos propios: caché primero, actualizando en segundo plano.
    - Peticiones a Supabase u otros dominios: siempre a la red (datos siempre frescos). */
-const CACHE = 'dojo-kemono-v2';
+const CACHE = 'dojo-kemono-v3';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/logo-dojo.png'];
 
 self.addEventListener('install', (event) => {
@@ -25,6 +25,11 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// La app puede pedirle al service worker nuevo que tome el control ya mismo.
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') void self.skipWaiting();
+});
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
@@ -38,7 +43,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       (async () => {
         try {
-          const response = await fetch(request);
+          // `no-store` evita que el navegador devuelva un index.html viejo.
+          const response = await fetch(request, { cache: 'no-store' });
           if (response && response.ok) {
             const cache = await caches.open(CACHE);
             void cache.put('/', response.clone());
