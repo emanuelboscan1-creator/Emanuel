@@ -23,6 +23,10 @@ interface EventCardProps {
   onSignup: (event: DojoEvent) => void;
   onLeave: (signup: EventSignup) => void;
   onDelete: (event: DojoEvent) => void;
+  /** Ver el perfil del alumno postulado. */
+  onOpenPerson: (signup: EventSignup) => void;
+  /** Ver la foto de perfil en grande. */
+  onOpenPhoto: (name: string, src: string) => void;
 }
 
 /** Color del distintivo según el tipo de evento. */
@@ -40,6 +44,8 @@ export default function EventCard({
   onSignup,
   onLeave,
   onDelete,
+  onOpenPerson,
+  onOpenPhoto,
 }: EventCardProps) {
   const { weekday, date, time } = formatClassDate(event.starts_at);
   const mine = signups.find((signup) => signup.mine) ?? null;
@@ -172,16 +178,42 @@ export default function EventCard({
           {signups.map((signup) => (
             <li
               key={signup.id}
-              className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs ${
+              className={`inline-flex items-center gap-2 rounded-full border py-1 pl-1 pr-2 text-xs ${
                 signup.mine
                   ? 'border-gold-500/50 bg-gold-500/10 text-gold-200'
                   : 'border-ink-700 bg-ink-950/60 text-ink-300'
               }`}
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-ink-800 text-[9px] font-bold text-gold-300">
-                {initials(signup.student_name)}
-              </span>
-              <span className="max-w-[9rem] truncate">{signup.student_name}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  signup.avatar
+                    ? onOpenPhoto(signup.student_name, signup.avatar)
+                    : onOpenPerson(signup)
+                }
+                aria-label={
+                  signup.avatar
+                    ? `Ver la foto de perfil de ${signup.student_name}`
+                    : `Ver el perfil de ${signup.student_name}`
+                }
+                className={`flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full text-[9px] font-bold transition active:scale-95 ${
+                  signup.mine ? 'bg-gold-400 text-ink-950' : 'bg-ink-800 text-gold-300'
+                } ${signup.avatar ? 'ring-1 ring-gold-500/40' : ''}`}
+              >
+                {signup.avatar ? (
+                  <img src={signup.avatar} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  initials(signup.student_name)
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenPerson(signup)}
+                aria-label={`Ver el perfil de ${signup.student_name}`}
+                className="max-w-[9rem] truncate rounded text-left transition hover:text-gold-200"
+              >
+                {signup.student_name}
+              </button>
               <span className="tabular-nums text-[10px] text-ink-500">
                 {formatConfirmationTime(signup.created_at)}
               </span>
@@ -199,6 +231,12 @@ export default function EventCard({
             </li>
           ))}
         </ul>
+      )}
+
+      {total > 0 && (
+        <p className="mt-1.5 text-[10px] text-ink-600">
+          Toca un nombre para ver su perfil; toca su foto para verla en grande.
+        </p>
       )}
 
       <div className="mt-4">
