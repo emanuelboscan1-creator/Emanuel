@@ -67,6 +67,10 @@ export interface EventSignup {
   event_id: string;
   student_name: string;
   created_at: string;
+  /** Cuenta del alumno postulado, cuando tiene perfil. */
+  user_id?: string | null;
+  /** Foto de perfil de quien se postuló. */
+  avatar?: string;
   /** El servidor lo marca cuando la postulación se hizo desde este dispositivo. */
   mine?: boolean;
 }
