@@ -18,6 +18,10 @@ interface ClassCardProps {
   cancelClosed: boolean;
   onConfirm: (dojoClass: DojoClass) => void;
   onCancel: (confirmation: ClassConfirmation) => void;
+  /** Ver el perfil del alumno que confirmó. */
+  onOpenPerson: (confirmation: ClassConfirmation) => void;
+  /** Ver la foto de perfil en grande. */
+  onOpenPhoto: (confirmation: ClassConfirmation) => void;
   busy: boolean;
 }
 
@@ -29,6 +33,8 @@ export default function ClassCard({
   cancelClosed,
   onConfirm,
   onCancel,
+  onOpenPerson,
+  onOpenPhoto,
   busy,
 }: ClassCardProps) {
   const { weekday, date } = formatClassDate(dojoClass.starts_at);
@@ -126,38 +132,51 @@ export default function ClassCard({
                 return (
                   <li
                     key={c.id}
-                    className={`inline-flex items-center gap-1.5 rounded-full border py-1 pl-1 pr-2.5 ${
+                    className={`inline-flex items-center gap-1.5 rounded-full border py-1 pl-1 pr-1 ${
                       mine
                         ? 'border-gold-500/70 bg-gold-500/15'
                         : 'border-ink-700 bg-ink-950/70'
                     }`}
                   >
-                    <span
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                    <button
+                      type="button"
+                      onClick={() => (c.avatar ? onOpenPhoto(c) : onOpenPerson(c))}
+                      aria-label={
+                        c.avatar
+                          ? `Ver la foto de perfil de ${c.student_name}`
+                          : `Ver el perfil de ${c.student_name}`
+                      }
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full text-[10px] font-bold transition active:scale-95 ${
                         mine ? 'bg-gold-400 text-ink-950' : 'bg-ink-800 text-gold-300'
-                      }`}
+                      } ${c.avatar ? 'ring-1 ring-gold-500/40' : ''}`}
                     >
-                      {(c as unknown as { avatar?: string }).avatar ? (
-                        <img
-                          src={(c as unknown as { avatar?: string }).avatar}
-                          alt=""
-                          className="h-full w-full rounded-full object-cover"
-                        />
+                      {c.avatar ? (
+                        <img src={c.avatar} alt="" className="h-full w-full object-cover" />
                       ) : (
                         initials(c.student_name)
                       )}
-                    </span>
-                    <span className="max-w-[9rem] truncate text-xs font-medium text-ink-100">
-                      {c.student_name}
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums text-gold-400">
-                      <Clock className="h-3 w-3" />
-                      {formatConfirmationTime(c.created_at)}
-                    </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenPerson(c)}
+                      aria-label={`Ver el perfil de ${c.student_name}`}
+                      className="inline-flex items-center gap-1.5 rounded-full py-1 pl-0.5 pr-2 text-left transition hover:text-gold-200"
+                    >
+                      <span className="max-w-[9rem] truncate text-xs font-medium text-ink-100">
+                        {c.student_name}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums text-gold-400">
+                        <Clock className="h-3 w-3" />
+                        {formatConfirmationTime(c.created_at)}
+                      </span>
+                    </button>
                   </li>
                 );
               })}
             </ul>
+            <p className="mt-1.5 text-[10px] text-ink-600">
+              Toca a un compañero para ver su perfil; toca su foto para verla en grande.
+            </p>
           </div>
         )}
 
