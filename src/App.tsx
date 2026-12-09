@@ -842,6 +842,7 @@ export default function App() {
                       onCancel={handleCancel}
                       onOpenPerson={openPerson}
                       onOpenPhoto={(c) => openPhoto(c.student_name, c.avatar ?? '')}
+                      onEditPhoto={openPhotoPicker}
                       busy={cardBusy}
                     />
                   ))}
