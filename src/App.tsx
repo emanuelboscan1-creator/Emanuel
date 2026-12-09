@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
   CircleAlert,
@@ -429,6 +429,32 @@ export default function App() {
     }
   }
 
+  /** Cancela mi propia asistencia (solo la mía) hasta las 16:40 del día. */
+  async function handleCancel(confirmation: ClassConfirmation) {
+    const target = classes.find((c) => c.id === confirmation.class_id);
+    if (target && isCancellationClosed(target.starts_at, new Date())) {
+      setToast(
+        `Ya no puedes cancelar tu asistencia: el límite es a las ${CANCEL_CUTOFF_LABEL} del día de la clase.`,
+      );
+      return;
+    }
+
+    setCardBusy(true);
+    try {
+      await removeConfirmation(confirmation.id, myName);
+      setConfirmations(await loadConfirmations());
+      setToast('Se canceló tu asistencia.');
+    } catch (error) {
+      setToast(
+        error instanceof Error && error.message
+          ? error.message
+          : 'No pudimos cancelar tu asistencia. Inténtalo de nuevo.',
+      );
+    } finally {
+      setCardBusy(false);
+    }
+  }
+
   async function handleConfirm(dojoClass: DojoClass, name: string) {
     if (isConfirmationClosed(dojoClass.starts_at, new Date())) {
       setModalError(`Las confirmaciones cerraron a las ${CONFIRM_CUTOFF_LABEL}.`);
@@ -753,7 +779,8 @@ export default function App() {
                       }}
                       onOpenPerson={openPerson}
                       onOpenPhoto={(c) => openPhoto(c.student_name, c.avatar ?? '')}
-                      onEditPhoto={openPhotoPicker}
+                      onCancel={handleCancel}
+                      cancelClosed={isCancellationClosed(dojoClass.starts_at, now)}
                       busy={cardBusy}
                     />
                   ))}
