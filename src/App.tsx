@@ -33,6 +33,7 @@ import {
 } from '@/lib/account';
 import InstallAppButton from '@/components/InstallAppButton';
 import InstructorPanel from '@/components/InstructorPanel';
+import { APP_VERSION } from '@/lib/version';
 import type { ClassConfirmation, DojoClass, DojoEvent, EventSignup } from '@/lib/supabase';
 import {
   CANCEL_CUTOFF_LABEL,
@@ -46,6 +47,7 @@ import {
 import {
   addConfirmation,
   addEventSignup,
+  clearAllData,
   createEvent,
   loadClasses,
   loadConfirmations,
@@ -384,8 +386,7 @@ export default function App() {
     }
   }
 
-  async function handleDeleteEvent(event: DojoEvent) {
-    if (!teacherPin) {
+  async function handleDeleteEvent(event: DojoEvent) {    if (!teacherPin) {
       setToast('Escribe el código del sensei para borrar un evento.');
       setEventFormOpen(true);
       return;
