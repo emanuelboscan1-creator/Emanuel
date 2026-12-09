@@ -40,6 +40,7 @@ import {
   CONFIRM_CUTOFF_LABEL,
   classDisplayName,
   classHourRange,
+  formatEventWhen,
   isCancellationClosed,
   isConfirmationClosed,
   minutesUntilClose,
@@ -47,7 +48,6 @@ import {
 import {
   addConfirmation,
   addEventSignup,
-  clearAllData,
   createEvent,
   loadClasses,
   loadConfirmations,
@@ -222,6 +222,25 @@ export default function App() {
   function openPhoto(name: string, src: string) {
     if (!src) return;
     setPhotoTarget({ src, alt: `Foto de perfil de ${name}` });
+  }
+
+  /** Abre el perfil del alumno postulado en un evento. */
+  function openEventPerson(signup: EventSignup) {
+    const targetEvent = events.find((row) => row.id === signup.event_id);
+    setPersonTarget({
+      name: signup.student_name,
+      classLabel: targetEvent ? `${targetEvent.kind_label} · ${targetEvent.title}` : '',
+      userId: signup.user_id ?? null,
+    });
+    setPersonProfile(null);
+    setPersonError(null);
+    setPersonLoading(false);
+    if (!signup.user_id) return;
+    setPersonLoading(true);
+    void loadPersonProfile(signup.user_id)
+      .then((person) => setPersonProfile(person))
+      .catch(() => setPersonError('No pudimos cargar este perfil. Inténtalo de nuevo.'))
+      .finally(() => setPersonLoading(false));
   }
 
   // Mantiene al día los cierres (17:00 para confirmar, 16:40 para cancelar).
@@ -406,25 +425,6 @@ export default function App() {
           ? error.message
           : 'No pudimos borrar el evento. Inténtalo de nuevo.',
       );
-    } finally {
-      setEventBusy(false);
-    }
-  }
-
-  // Deja la app limpia: borra todas las confirmaciones y los eventos publicados.
-  async function handleClearAll(pin: string) {
-    setEventBusy(true);
-    try {
-      const cleared = await clearAllData(pin);
-      localStorage.setItem(TEACHER_PIN_KEY, pin);
-      setTeacherPin(pin);
-      await load(false);
-      await reloadEvents();
-      const partes = [
-        `${cleared.confirmations} ${cleared.confirmations === 1 ? 'confirmación' : 'confirmaciones'}`,
-        `${cleared.events} ${cleared.events === 1 ? 'evento' : 'eventos'}`,
-      ];
-      setToast(`Listo, borramos ${partes.join(' y ')}.`);
     } finally {
       setEventBusy(false);
     }
@@ -840,6 +840,8 @@ export default function App() {
                 }}
                 onLeave={handleLeaveEventSignup}
                 onDelete={handleDeleteEvent}
+                onOpenPerson={openEventPerson}
+                onOpenPhoto={openPhoto}
               />
             ))}
 
@@ -861,6 +863,8 @@ export default function App() {
                     }}
                     onLeave={handleLeaveEventSignup}
                     onDelete={handleDeleteEvent}
+                    onOpenPerson={openEventPerson}
+                    onOpenPhoto={openPhoto}
                   />
                 ))}
               </div>
@@ -873,8 +877,6 @@ export default function App() {
             classes={classes}
             confirmations={confirmations}
             onRemove={handleCancel}
-            onClearAll={handleClearAll}
-            clearing={eventBusy}
           />
         )}
 
