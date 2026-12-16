@@ -43,7 +43,7 @@ const EVENT_BODY_MAX = EVENT_IMAGE_MAX + 16 * 1024;
  */
 const TEACHER_PIN = String(process.env.DOJO_TEACHER_PIN || 'kemono').trim();
 /** Versión visible en el pie de la app: sirve para saber si ya se actualizó. */
-const APP_VERSION = 'v13 · 9 dic';
+const APP_VERSION = 'v21 · 17 dic';
 /** 19:00 → Clase Niños · 20:00 → Clase Juveniles */
 const CLASS_TEMPLATES = [
   { key: 'ninos', title: 'Clase Niños', hour: 19 },
@@ -248,6 +248,268 @@ function registerPinFailure(ip) {
 
 function readTeacherPin(request, url) {
   return String(request.headers['x-teacher-pin'] ?? url.searchParams.get('pin') ?? '');
+}
+
+/* --------------------------------- ranking ---------------------------------- */
+
+/** Categorías y ramas del ranking: cada combinación es un ranking independiente. */
+const RANKING_CATEGORIES = [
+  { key: 'ninos', label: 'Niños' },
+  { key: 'juveniles', label: 'Juveniles' },
+  { key: 'adultos', label: 'Adultos' },
+];
+const RANKING_GENDERS = [
+  { key: 'masculino', label: 'Masculino' },
+  { key: 'femenino', label: 'Femenino' },
+];
+const RANKING_CATEGORY_KEYS = RANKING_CATEGORIES.map((row) => row.key);
+const RANKING_GENDER_KEYS = RANKING_GENDERS.map((row) => row.key);
+const RANKING_RECORD_KINDS = [
+  { key: 'participant', label: 'Participó en torneo' },
+  { key: 'win', label: 'Combate ganado' },
+  { key: 'loss', label: 'Combate perdido' },
+  { key: 'extra', label: 'Otro resultado' },
+];
+const RANKING_KIND_KEYS = RANKING_RECORD_KINDS.map((row) => row.key);
+/** Puntuación inicial (editable por el profesor desde la app). */
+const DEFAULT_RANKING_CONFIG = { tournament: 10, win: 5, loss: 0, extras: [] };
+const RANKING_EXTRAS_MAX = 20;
+const RANKING_BODY_MAX = 480 * 1024;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** ¿El código del sensei es correcto? Devuelve false y responde si no lo es. */
+function teacherAllowed(request, response, url, body) {
+  const ip = request.socket.remoteAddress ?? 'desconocido';
+  if (pinBlocked(ip)) {
+    sendJson(response, 429, {
+      error: 'Demasiados intentos con el código. Espera un minuto e inténtalo otra vez.',
+    });
+    return false;
+  }
+  const candidate = body && typeof body === 'object' && 'pin' in body
+    ? body.pin
+    : readTeacherPin(request, url);
+  if (!pinMatches(candidate)) {
+    registerPinFailure(ip);
+    sendJson(response, 403, { error: 'Código del sensei incorrecto.' });
+    return false;
+  }
+  pinAttempts.delete(ip);
+  return true;
+}
+
+function readRankingPoints(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0 || number > 1000) return null;
+  return number;
+}
+
+/** Configuración de puntos editable por el profesor. Devuelve { config } o { error }. */
+function readRankingConfig(value) {
+  const raw = value && typeof value === 'object' ? value : {};
+  const tournament = readRankingPoints(raw.tournament, DEFAULT_RANKING_CONFIG.tournament);
+  const win = readRankingPoints(raw.win, DEFAULT_RANKING_CONFIG.win);
+  const loss = readRankingPoints(raw.loss, DEFAULT_RANKING_CONFIG.loss);
+  if (tournament === null || win === null || loss === null) {
+    return { error: 'Los puntos por torneo, combate ganado y combate perdido deben ser enteros de 0 a 1000.' };
+  }
+  const extrasIn = Array.isArray(raw.extras) ? raw.extras : [];
+  if (extrasIn.length > RANKING_EXTRAS_MAX) {
+    return { error: 'Puedes agregar hasta 20 resultados adicionales.' };
+  }
+  const extras = [];
+  const usedIds = new Set();
+  for (const item of extrasIn) {
+    const label = cleanShortText(item?.label, 40);
+    if (label.length < 2) {
+      return { error: 'Cada resultado adicional necesita un nombre de 2 a 40 letras.' };
+    }
+    const points = readRankingPoints(item?.points, null);
+    if (points === null) {
+      return { error: 'Los puntos de cada resultado adicional deben ser enteros de 0 a 1000.' };
+    }
+    const base = cleanShortText(item?.id, 32).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    let id = base;
+    if (!id || usedIds.has(id)) id = `extra-${crypto.randomUUID().slice(0, 8)}`;
+    usedIds.add(id);
+    extras.push({ id, label, points });
+  }
+  return { config: { tournament, win, loss, extras } };
+}
+
+async function rankingConfig() {
+  let stored = null;
+  try {
+    stored = await storage.getRankingConfig();
+  } catch (error) {
+    console.warn('[ranking] no se pudo leer la puntuación guardada:', error.message);
+  }
+  if (!stored) return DEFAULT_RANKING_CONFIG;
+  return readRankingConfig(stored).config ?? DEFAULT_RANKING_CONFIG;
+}
+
+/** Puntos que aporta un resultado según la configuración vigente. */
+function recordPoints(record, config, extrasById) {
+  if (record.kind === 'win') return config.win;
+  if (record.kind === 'loss') return config.loss;
+  if (record.kind === 'extra') return extrasById.get(record.extra_rule_id)?.points ?? 0;
+  return 0;
+}
+
+function rankingYears(records, timeZone) {
+  const current = Number(todayInZone(timeZone).slice(0, 4));
+  const years = new Set([current]);
+  for (const row of records) {
+    const text = String(row.record_date ?? '').slice(0, 4);
+    if (/^\d{4}$/.test(text)) years.add(Number(text));
+  }
+  return [...years].sort((a, b) => b - a);
+}
+
+function publicCompetitor(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    category: row.category,
+    gender: row.gender,
+    avatar: row.avatar ?? '',
+  };
+}
+
+/**
+ * Calcula el ranking de un año: puntos = torneos disputados × puntos por torneo
+ * + combates ganados × puntos por victoria + combates perdidos × puntos por
+ * derrota + puntos de los resultados adicionales. Se ordena de mayor a menor
+ * puntuación (empate: más victorias, menos derrotas y luego por nombre).
+ */
+function buildRankingView({ competitors, records, config, year }) {
+  const extrasById = new Map(config.extras.map((rule) => [rule.id, rule]));
+  const prefix = `${year}-`;
+  const byCompetitor = new Map();
+  for (const row of competitors) byCompetitor.set(row.id, []);
+  for (const row of records) {
+    if (!String(row.record_date ?? '').startsWith(prefix)) continue;
+    const list = byCompetitor.get(row.competitor_id);
+    if (list) list.push(row);
+  }
+  const categories = RANKING_CATEGORIES.map((category) => ({
+    key: category.key,
+    label: category.label,
+    genders: RANKING_GENDERS.map((gender) => {
+      const rows = competitors
+        .filter((row) => row.category === category.key && row.gender === gender.key)
+        .map((row) => {
+          const own = byCompetitor.get(row.id) ?? [];
+          const tournamentIds = new Set();
+          for (const item of own) {
+            if (item.tournament_id) tournamentIds.add(item.tournament_id);
+          }
+          let wins = 0;
+          let losses = 0;
+          let extraPoints = 0;
+          for (const item of own) {
+            if (item.kind === 'win') wins += 1;
+            else if (item.kind === 'loss') losses += 1;
+            else if (item.kind === 'extra') extraPoints += recordPoints(item, config, extrasById);
+          }
+          const tournaments = tournamentIds.size;
+          const points =
+            tournaments * config.tournament + wins * config.win + losses * config.loss + extraPoints;
+          return {
+            id: row.id,
+            name: row.name,
+            avatar: row.avatar ?? '',
+            category: row.category,
+            gender: row.gender,
+            tournaments,
+            wins,
+            losses,
+            points,
+          };
+        })
+        .sort(
+          (a, b) =>
+            b.points - a.points ||
+            b.wins - a.wins ||
+            a.losses - b.losses ||
+            a.name.localeCompare(b.name, 'es'),
+        );
+      return {
+        key: gender.key,
+        label: gender.label,
+        competitors: rows.map((row, index) => ({
+          ...row,
+          position: index + 1,
+          position_label: `TOP ${index + 1}`,
+        })),
+      };
+    }),
+  }));
+  return { categories };
+}
+
+function readRankingYear(raw, years) {
+  const requested = Number(raw);
+  return years.includes(requested) ? requested : years[0];
+}
+
+/** Resultado tal como se muestra en el panel del profesor y en el historial. */
+function rankingRecordView(row, config, extrasById, tournamentNames) {
+  return {
+    id: row.id,
+    competitor_id: row.competitor_id,
+    tournament_id: row.tournament_id ?? null,
+    tournament_name: row.tournament_id ? tournamentNames.get(row.tournament_id) ?? '' : '',
+    kind: row.kind,
+    kind_label: RANKING_RECORD_KINDS.find((item) => item.key === row.kind)?.label ?? 'Resultado',
+    extra_rule_id: row.extra_rule_id ?? '',
+    label: row.label ?? '',
+    notes: row.notes ?? '',
+    date: row.record_date,
+    points: recordPoints(row, config, extrasById),
+  };
+}
+
+/** Valida los datos de un resultado; devuelve { fields } o { error }. */
+function readRankingRecord(body, config, competitor, tournaments, timeZone) {
+  const kind = String(body.kind ?? '').trim();
+  if (!RANKING_KIND_KEYS.includes(kind)) {
+    return { error: 'Elige el tipo de resultado.' };
+  }
+  const tournamentId = body.tournament_id ? String(body.tournament_id).trim() : null;
+  if (kind === 'participant' && !tournamentId) {
+    return { error: 'Elige el torneo en el que participó.' };
+  }
+  if (tournamentId && !tournaments.some((row) => row.id === tournamentId)) {
+    return { error: 'Ese torneo ya no existe.' };
+  }
+  const date = normalizeEventDate(body.date || todayInZone(timeZone));
+  if (!date) {
+    return { error: 'Elige una fecha válida para el resultado.' };
+  }
+  let extraRuleId = '';
+  let label = cleanShortText(body.label, 80);
+  if (kind === 'extra') {
+    const rule = config.extras.find((item) => item.id === String(body.extra_rule_id ?? ''));
+    if (!rule) {
+      return { error: 'Elige un resultado adicional configurado en Puntuación.' };
+    }
+    extraRuleId = rule.id;
+    label = label || rule.label;
+  }
+  const notes = cleanShortText(body.notes, 300);
+  return {
+    fields: {
+      competitor_id: competitor.id,
+      tournament_id: tournamentId,
+      kind,
+      extra_rule_id: extraRuleId,
+      label,
+      notes,
+      record_date: date,
+    },
+  };
 }
 
 /** Fecha del evento en formato YYYY-MM-DD, o null si no es una fecha real. */
