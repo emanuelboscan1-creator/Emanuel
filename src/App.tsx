@@ -7,6 +7,7 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  Trophy,
   UserRound,
 } from 'lucide-react';
 import AccountModal, { type AccountDraft } from '@/components/AccountModal';
@@ -15,6 +16,7 @@ import ClassCard from '@/components/ClassCard';
 import ConfirmModal from '@/components/ConfirmModal';
 import DojoEmblem from '@/components/DojoEmblem';
 import EventCard from '@/components/EventCard';
+import RankingSection from '@/components/RankingSection';
 import EventFormModal from '@/components/EventFormModal';
 import EventSignupModal from '@/components/EventSignupModal';
 import PersonProfileModal from '@/components/PersonProfileModal';
@@ -88,11 +90,12 @@ function countdownLabel(minutes: number): string {
   return `${h} h ${m} min`;
 }
 
-type Tab = 'classes' | 'events' | 'profile';
+type Tab = 'classes' | 'events' | 'ranking' | 'profile';
 
 const TAB_HASHES: Record<Tab, string> = {
   classes: '#clases',
   events: '#eventos',
+  ranking: '#ranking',
   profile: '#perfil',
 };
 
@@ -112,6 +115,7 @@ export default function App() {
   // Apartados de la app: las clases de siempre, los eventos y el perfil del alumno.
   const [tab, setTab] = useState<Tab>(() => {
     if (window.location.hash === '#eventos') return 'events';
+    if (window.location.hash === '#ranking') return 'ranking';
     if (window.location.hash === '#perfil') return 'profile';
     return 'classes';
   });
@@ -612,7 +616,7 @@ export default function App() {
       <main className="relative mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         <div className="dojo-grid pointer-events-none absolute inset-0 -z-10 opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent_60%)]" />
 
-        <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-gold-500/25 bg-ink-900/70 p-1.5">
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-gold-500/25 bg-ink-900/70 p-1.5 sm:grid-cols-4">
           <button
             type="button"
             onClick={() => changeTab('classes')}
@@ -650,6 +654,20 @@ export default function App() {
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => changeTab('ranking')}
+            aria-pressed={tab === 'ranking'}
+            aria-label="Ranking de competidores"
+            className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-display text-sm font-bold uppercase tracking-[0.16em] transition ${
+              tab === 'ranking'
+                ? 'bg-gradient-to-r from-gold-600 to-gold-400 text-ink-950 shadow shadow-gold-900/30'
+                : 'text-ink-300 hover:bg-gold-500/10 hover:text-gold-200'
+            }`}
+          >
+            <Trophy className="h-4 w-4" />
+            Ranking
+          </button>
         </div>
 
         {tab === 'profile' && (
@@ -670,6 +688,16 @@ export default function App() {
               setAccountModal('edit');
             }}
             onLogout={() => void handleLogout()}
+          />
+        )}
+
+        {tab === 'ranking' && (
+          <RankingSection
+            savedPin={teacherPin}
+            onSavePin={(pin) => {
+              localStorage.setItem(TEACHER_PIN_KEY, pin);
+              setTeacherPin(pin);
+            }}
           />
         )}
 
