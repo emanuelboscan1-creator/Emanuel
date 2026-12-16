@@ -1649,6 +1649,472 @@ async function handleApi(request, response, url) {
     return true;
   }
 
+  /* -------------------------------- ranking -------------------------------- */
+
+  const rankingExtrasById = (config) => new Map(config.extras.map((rule) => [rule.id, rule]));
+
+  async function rankingPublicPayload(timeZone, yearParam) {
+    const [config, competitors, tournaments, records] = await Promise.all([
+      rankingConfig(),
+      storage.listCompetitors(),
+      storage.listTournaments(),
+      storage.listRankingRecords(),
+    ]);
+    const extrasById = rankingExtrasById(config);
+    const tournamentNames = new Map(tournaments.map((row) => [row.id, row.name]));
+    const namesById = new Map(competitors.map((row) => [row.id, row.name]));
+    const years = rankingYears(records, timeZone);
+    const year = readRankingYear(yearParam, years);
+    const view = buildRankingView({ competitors, records, config, year });
+    const prefix = `${year}-`;
+    const history = records
+      .filter((row) => String(row.record_date ?? '').startsWith(prefix))
+      .map((row) => ({
+        ...rankingRecordView(row, config, extrasById, tournamentNames),
+        competitor_name: namesById.get(row.competitor_id) ?? 'Competidor',
+      }));
+    return {
+      time_zone: timeZone,
+      year,
+      years,
+      config,
+      kinds: RANKING_RECORD_KINDS,
+      categories: view.categories,
+      history,
+    };
+  }
+
+  async function rankingAdminPayload(timeZone, yearParam) {
+    const [config, competitors, tournaments, records] = await Promise.all([
+      rankingConfig(),
+      storage.listCompetitors(),
+      storage.listTournaments(),
+      storage.listRankingRecords(),
+    ]);
+    const extrasById = rankingExtrasById(config);
+    const tournamentNames = new Map(tournaments.map((row) => [row.id, row.name]));
+    const namesById = new Map(competitors.map((row) => [row.id, row.name]));
+    const years = rankingYears(records, timeZone);
+    const year = readRankingYear(yearParam, years);
+    return {
+      time_zone: timeZone,
+      year,
+      years,
+      config,
+      defaults: DEFAULT_RANKING_CONFIG,
+      kinds: RANKING_RECORD_KINDS,
+      categories: RANKING_CATEGORIES,
+      genders: RANKING_GENDERS,
+      competitors: competitors.map(publicCompetitor),
+      tournaments: tournaments.map((row) => ({ id: row.id, name: row.name, date: row.event_date })),
+      records: records.map((row) => ({
+        ...rankingRecordView(row, config, extrasById, tournamentNames),
+        competitor_name: namesById.get(row.competitor_id) ?? 'Competidor',
+      })),
+    };
+  }
+
+  if (pathname === '/api/ranking' && request.method === 'GET') {
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    sendJson(response, 200, await rankingPublicPayload(timeZone, url.searchParams.get('year')));
+    return true;
+  }
+
+  if (pathname === '/api/ranking/admin') {
+    if (request.method !== 'GET') {
+      sendJson(response, 405, { error: 'Método no permitido.' });
+      return true;
+    }
+    if (!teacherAllowed(request, response, url, null)) return true;
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    sendJson(response, 200, await rankingAdminPayload(timeZone, url.searchParams.get('year')));
+    return true;
+  }
+
+  if (pathname === '/api/ranking/config' && request.method === 'PUT') {
+    let body;
+    try {
+      body = await readJsonBody(request, RANKING_BODY_MAX);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+    if (!teacherAllowed(request, response, url, body)) return true;
+    const parsed = readRankingConfig(body);
+    if (parsed.error) {
+      sendJson(response, 400, { error: parsed.error });
+      return true;
+    }
+    await storage.setRankingConfig(parsed.config);
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    sendJson(response, 200, {
+      ok: true,
+      ...(await rankingPublicPayload(timeZone, url.searchParams.get('year'))),
+    });
+    return true;
+  }
+
+  if (pathname === '/api/ranking/competitors' && request.method === 'POST') {
+    let body;
+    try {
+      body = await readJsonBody(request, RANKING_BODY_MAX);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+    if (!teacherAllowed(request, response, url, body)) return true;
+    const name = cleanName(body.name);
+    if (name.length < 2 || name.length > 80) {
+      sendJson(response, 400, { error: 'Escribe el nombre y apellido del competidor.' });
+      return true;
+    }
+    if (!RANKING_CATEGORY_KEYS.includes(body.category)) {
+      sendJson(response, 400, { error: 'Elige la categoría del competidor.' });
+      return true;
+    }
+    if (!RANKING_GENDER_KEYS.includes(body.gender)) {
+      sendJson(response, 400, { error: 'Elige la rama del competidor.' });
+      return true;
+    }
+    const avatar = readAvatarImage(body.avatar);
+    if (avatar.error) {
+      sendJson(response, 400, { error: avatar.error });
+      return true;
+    }
+    const duplicate = (await storage.listCompetitors()).find(
+      (row) =>
+        normalizeName(row.name) === normalizeName(name) &&
+        row.category === body.category &&
+        row.gender === body.gender,
+    );
+    if (duplicate) {
+      sendJson(response, 409, { error: 'Ya existe un competidor con ese nombre en esa categoría.' });
+      return true;
+    }
+    const row = await storage.addCompetitor({
+      name,
+      category: body.category,
+      gender: body.gender,
+      avatar: avatar.value,
+    });
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    sendJson(response, 201, {
+      ok: true,
+      id: row?.id,
+      ...(await rankingAdminPayload(timeZone, url.searchParams.get('year'))),
+    });
+    return true;
+  }
+
+  const rankingCompetitorMatch = /^\/api\/ranking\/competitors\/([^/]+)$/.exec(pathname);
+  if (rankingCompetitorMatch) {
+    if (request.method !== 'PATCH' && request.method !== 'DELETE') {
+      sendJson(response, 405, { error: 'Método no permitido.' });
+      return true;
+    }
+    let body = {};
+    if (request.method === 'PATCH') {
+      try {
+        body = await readJsonBody(request, RANKING_BODY_MAX);
+      } catch (error) {
+        sendJson(response, 400, { error: error.message });
+        return true;
+      }
+    }
+    if (!teacherAllowed(request, response, url, body)) return true;
+    const id = decodeURIComponent(rankingCompetitorMatch[1]);
+    if (!UUID_RE.test(id)) {
+      sendJson(response, 404, { error: 'Ese competidor ya no existe.' });
+      return true;
+    }
+    const existing = await storage.getCompetitor(id);
+    if (!existing) {
+      sendJson(response, 404, { error: 'Ese competidor ya no existe.' });
+      return true;
+    }
+    if (request.method === 'DELETE') {
+      await storage.removeCompetitor(id);
+      const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+      sendJson(response, 200, {
+        ok: true,
+        ...(await rankingAdminPayload(timeZone, url.searchParams.get('year'))),
+      });
+      return true;
+    }
+    const fields = {};
+    if (body.name !== undefined) {
+      const name = cleanName(body.name);
+      if (name.length < 2 || name.length > 80) {
+        sendJson(response, 400, { error: 'Escribe el nombre y apellido del competidor.' });
+        return true;
+      }
+      fields.name = name;
+    }
+    if (body.category !== undefined) {
+      if (!RANKING_CATEGORY_KEYS.includes(body.category)) {
+        sendJson(response, 400, { error: 'Elige la categoría del competidor.' });
+        return true;
+      }
+      fields.category = body.category;
+    }
+    if (body.gender !== undefined) {
+      if (!RANKING_GENDER_KEYS.includes(body.gender)) {
+        sendJson(response, 400, { error: 'Elige la rama del competidor.' });
+        return true;
+      }
+      fields.gender = body.gender;
+    }
+    if (body.avatar !== undefined) {
+      const avatar = readAvatarImage(body.avatar);
+      if (avatar.error) {
+        sendJson(response, 400, { error: avatar.error });
+        return true;
+      }
+      fields.avatar = avatar.value;
+    }
+    const others = (await storage.listCompetitors()).filter((row) => row.id !== id);
+    const nextName = fields.name ?? existing.name;
+    const nextCategory = fields.category ?? existing.category;
+    const nextGender = fields.gender ?? existing.gender;
+    const duplicate = others.find(
+      (row) =>
+        normalizeName(row.name) === normalizeName(nextName) &&
+        row.category === nextCategory &&
+        row.gender === nextGender,
+    );
+    if (duplicate) {
+      sendJson(response, 409, { error: 'Ya existe un competidor con ese nombre en esa categoría.' });
+      return true;
+    }
+    await storage.updateCompetitor(id, fields);
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    sendJson(response, 200, {
+      ok: true,
+      ...(await rankingAdminPayload(timeZone, url.searchParams.get('year'))),
+    });
+    return true;
+  }
+
+  if (pathname === '/api/ranking/tournaments' && request.method === 'POST') {
+    let body;
+    try {
+      body = await readJsonBody(request, RANKING_BODY_MAX);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+    if (!teacherAllowed(request, response, url, body)) return true;
+    const name = cleanShortText(body.name, 80);
+    if (name.length < 2) {
+      sendJson(response, 400, { error: 'Escribe el nombre del torneo.' });
+      return true;
+    }
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    const date = normalizeEventDate(body.date || todayInZone(timeZone));
+    if (!date) {
+      sendJson(response, 400, { error: 'Elige una fecha válida para el torneo.' });
+      return true;
+    }
+    const row = await storage.addTournament({ name, event_date: date });
+    sendJson(response, 201, {
+      ok: true,
+      id: row?.id,
+      ...(await rankingAdminPayload(timeZone, url.searchParams.get('year'))),
+    });
+    return true;
+  }
+
+  const rankingTournamentMatch = /^\/api\/ranking\/tournaments\/([^/]+)$/.exec(pathname);
+  if (rankingTournamentMatch) {
+    if (request.method !== 'PATCH' && request.method !== 'DELETE') {
+      sendJson(response, 405, { error: 'Método no permitido.' });
+      return true;
+    }
+    let body = {};
+    if (request.method === 'PATCH') {
+      try {
+        body = await readJsonBody(request, RANKING_BODY_MAX);
+      } catch (error) {
+        sendJson(response, 400, { error: error.message });
+        return true;
+      }
+    }
+    if (!teacherAllowed(request, response, url, body)) return true;
+    const id = decodeURIComponent(rankingTournamentMatch[1]);
+    if (!UUID_RE.test(id)) {
+      sendJson(response, 404, { error: 'Ese torneo ya no existe.' });
+      return true;
+    }
+    const existing = await storage.getTournament(id);
+    if (!existing) {
+      sendJson(response, 404, { error: 'Ese torneo ya no existe.' });
+      return true;
+    }
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    if (request.method === 'DELETE') {
+      await storage.removeTournament(id);
+      sendJson(response, 200, {
+        ok: true,
+        ...(await rankingAdminPayload(timeZone, url.searchParams.get('year'))),
+      });
+      return true;
+    }
+    const fields = {};
+    if (body.name !== undefined) {
+      const name = cleanShortText(body.name, 80);
+      if (name.length < 2) {
+        sendJson(response, 400, { error: 'Escribe el nombre del torneo.' });
+        return true;
+      }
+      fields.name = name;
+    }
+    if (body.date !== undefined) {
+      const date = normalizeEventDate(body.date);
+      if (!date) {
+        sendJson(response, 400, { error: 'Elige una fecha válida para el torneo.' });
+        return true;
+      }
+      fields.event_date = date;
+    }
+    await storage.updateTournament(id, fields);
+    sendJson(response, 200, {
+      ok: true,
+      ...(await rankingAdminPayload(timeZone, url.searchParams.get('year'))),
+    });
+    return true;
+  }
+
+  if (pathname === '/api/ranking/records' && request.method === 'POST') {
+    let body;
+    try {
+      body = await readJsonBody(request, RANKING_BODY_MAX);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+    if (!teacherAllowed(request, response, url, body)) return true;
+    const competitorId = String(body.competitor_id ?? '').trim();
+    if (!UUID_RE.test(competitorId)) {
+      sendJson(response, 400, { error: 'Elige el competidor.' });
+      return true;
+    }
+    const competitor = await storage.getCompetitor(competitorId);
+    if (!competitor) {
+      sendJson(response, 404, { error: 'Ese competidor ya no existe.' });
+      return true;
+    }
+    const config = await rankingConfig();
+    const tournaments = await storage.listTournaments();
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    const parsed = readRankingRecord(body, config, competitor, tournaments, timeZone);
+    if (parsed.error) {
+      sendJson(response, 400, { error: parsed.error });
+      return true;
+    }
+    if (parsed.fields.kind === 'participant' && parsed.fields.tournament_id) {
+      const already = (await storage.listRankingRecords()).some(
+        (row) =>
+          row.competitor_id === competitorId &&
+          row.tournament_id === parsed.fields.tournament_id &&
+          row.kind === 'participant',
+      );
+      if (already) {
+        sendJson(response, 409, {
+          error: 'Ese competidor ya tiene registrada su participación en ese torneo.',
+        });
+        return true;
+      }
+    }
+    const row = await storage.addRankingRecord(parsed.fields);
+    sendJson(response, 201, {
+      ok: true,
+      id: row?.id,
+      ...(await rankingAdminPayload(timeZone, url.searchParams.get('year'))),
+    });
+    return true;
+  }
+
+  const rankingRecordMatch = /^\/api\/ranking\/records\/([^/]+)$/.exec(pathname);
+  if (rankingRecordMatch) {
+    if (request.method !== 'PATCH' && request.method !== 'DELETE') {
+      sendJson(response, 405, { error: 'Método no permitido.' });
+      return true;
+    }
+    let body = {};
+    if (request.method === 'PATCH') {
+      try {
+        body = await readJsonBody(request, RANKING_BODY_MAX);
+      } catch (error) {
+        sendJson(response, 400, { error: error.message });
+        return true;
+      }
+    }
+    if (!teacherAllowed(request, response, url, body)) return true;
+    const id = decodeURIComponent(rankingRecordMatch[1]);
+    if (!UUID_RE.test(id)) {
+      sendJson(response, 404, { error: 'Ese resultado ya no existe.' });
+      return true;
+    }
+    const existing = await storage.getRankingRecord(id);
+    if (!existing) {
+      sendJson(response, 404, { error: 'Ese resultado ya no existe.' });
+      return true;
+    }
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    if (request.method === 'DELETE') {
+      await storage.removeRankingRecord(id);
+      sendJson(response, 200, {
+        ok: true,
+        ...(await rankingAdminPayload(timeZone, url.searchParams.get('year'))),
+      });
+      return true;
+    }
+    const config = await rankingConfig();
+    const tournaments = await storage.listTournaments();
+    const merged = {
+      kind: body.kind !== undefined ? body.kind : existing.kind,
+      tournament_id:
+        body.tournament_id !== undefined ? body.tournament_id : existing.tournament_id,
+      extra_rule_id:
+        body.extra_rule_id !== undefined ? body.extra_rule_id : existing.extra_rule_id,
+      label: body.label !== undefined ? body.label : existing.label,
+      notes: body.notes !== undefined ? body.notes : existing.notes,
+      date: body.date !== undefined ? body.date : existing.record_date,
+    };
+    const parsed = readRankingRecord(
+      merged,
+      config,
+      { id: existing.competitor_id },
+      tournaments,
+      timeZone,
+    );
+    if (parsed.error) {
+      sendJson(response, 400, { error: parsed.error });
+      return true;
+    }
+    if (parsed.fields.kind === 'participant' && parsed.fields.tournament_id) {
+      const already = (await storage.listRankingRecords()).some(
+        (row) =>
+          row.id !== id &&
+          row.competitor_id === existing.competitor_id &&
+          row.tournament_id === parsed.fields.tournament_id &&
+          row.kind === 'participant',
+      );
+      if (already) {
+        sendJson(response, 409, {
+          error: 'Ese competidor ya tiene registrada su participación en ese torneo.',
+        });
+        return true;
+      }
+    }
+    await storage.updateRankingRecord(id, parsed.fields);
+    sendJson(response, 200, {
+      ok: true,
+      ...(await rankingAdminPayload(timeZone, url.searchParams.get('year'))),
+    });
+    return true;
+  }
+
   if (pathname.startsWith('/api/')) {
     sendJson(response, 404, { error: 'Ruta no encontrada.' });
     return true;
