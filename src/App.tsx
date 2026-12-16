@@ -322,6 +322,8 @@ export default function App() {
   }, [openClasses, now]);
 
   const totalConfirmed = confirmations.length;
+  // Saludo: nombre confirmado en este teléfono o, si hay sesión, el nombre de la cuenta.
+  const greetingName = myName ?? account?.name ?? null;
 
   const upcomingEvents = useMemo(
     () =>
@@ -701,10 +703,10 @@ export default function App() {
           )}
         </div>
 
-        {myName && (
+        {greetingName && (
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-gold-500/30 bg-ink-900/50 px-4 py-3 text-sm text-ink-200">
             <span>
-              Ossu, <strong className="font-semibold text-gold-200">{myName}</strong>. Elige tu clase
+              Ossu, <strong className="font-semibold text-gold-200">{greetingName}</strong>. Elige tu clase
               por horario y confirma tu lugar.
             </span>
             <span className="rounded-full bg-gold-500/15 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-gold-300">
