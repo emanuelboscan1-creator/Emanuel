@@ -180,6 +180,81 @@ DROP POLICY IF EXISTS "Las sesiones las maneja el servidor del dojo" ON dojo_ses
 CREATE POLICY "Las sesiones las maneja el servidor del dojo" ON dojo_sessions
 FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
+-- Ranking de competidores: cada competidor pertenece a una categoría
+-- (ninos/juveniles/adultos) y a un género (masculino/femenino).
+CREATE TABLE IF NOT EXISTS dojo_competitors (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL,
+  category text NOT NULL,
+  gender text NOT NULL,
+  avatar text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS dojo_competitors_unique
+  ON dojo_competitors (lower(name), category, gender);
+
+CREATE INDEX IF NOT EXISTS dojo_competitors_category_idx
+  ON dojo_competitors (category, gender);
+
+-- Torneos registrados por el profesor (el nombre y la fecha se editan).
+CREATE TABLE IF NOT EXISTS dojo_tournaments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL,
+  event_date date NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Resultados e historial de cada competidor.
+-- kind: participant (participó en un torneo), win (combate ganado),
+--       loss (combate perdido), extra (otro resultado definido por el profesor).
+CREATE TABLE IF NOT EXISTS dojo_ranking_records (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  competitor_id uuid NOT NULL REFERENCES dojo_competitors(id) ON DELETE CASCADE,
+  tournament_id uuid REFERENCES dojo_tournaments(id) ON DELETE CASCADE,
+  kind text NOT NULL,
+  extra_rule_id text NOT NULL DEFAULT '',
+  label text NOT NULL DEFAULT '',
+  notes text NOT NULL DEFAULT '',
+  record_date date NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Una sola participación por competidor y torneo.
+CREATE UNIQUE INDEX IF NOT EXISTS dojo_ranking_participant_unique
+  ON dojo_ranking_records (competitor_id, tournament_id)
+  WHERE kind = 'participant' AND tournament_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS dojo_ranking_records_competitor_idx
+  ON dojo_ranking_records (competitor_id);
+
+CREATE INDEX IF NOT EXISTS dojo_ranking_records_tournament_idx
+  ON dojo_ranking_records (tournament_id);
+
+CREATE INDEX IF NOT EXISTS dojo_ranking_records_date_idx
+  ON dojo_ranking_records (record_date);
+
+ALTER TABLE dojo_competitors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dojo_tournaments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dojo_ranking_records ENABLE ROW LEVEL SECURITY;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON dojo_competitors TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON dojo_tournaments TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON dojo_ranking_records TO anon, authenticated;
+
+DROP POLICY IF EXISTS "El ranking lo maneja el servidor del dojo" ON dojo_competitors;
+CREATE POLICY "El ranking lo maneja el servidor del dojo" ON dojo_competitors
+FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Los torneos del ranking los maneja el servidor" ON dojo_tournaments;
+CREATE POLICY "Los torneos del ranking los maneja el servidor" ON dojo_tournaments
+FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Los resultados del ranking los maneja el servidor" ON dojo_ranking_records;
+CREATE POLICY "Los resultados del ranking los maneja el servidor" ON dojo_ranking_records
+FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
 -- Que la API reconozca las tablas nuevas de inmediato.
 NOTIFY pgrst, 'reload schema';
 `;
