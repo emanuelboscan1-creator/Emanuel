@@ -242,7 +242,11 @@ async function main() {
     assert.equal(ninoM[1].points, 15, 'Andrés acumula 15 puntos');
     assert.equal(findGender(beforeConfig.body, 'ninos', 'femenino')[0].points, 10, 'Carla: 10');
     assert.equal(findGender(beforeConfig.body, 'juveniles', 'femenino')[0].points, 15, 'Elena: 15');
-    assert.equal(findGender(beforeConfig.body, 'adultos', 'masculino')[0].points, 0, 'Fabio: 0 (solo victoria sin torneo)');
+    assert.equal(
+      findGender(beforeConfig.body, 'adultos', 'masculino')[0].points,
+      15,
+      'Fabio: 15 (torneo con victoria registrada = 10 + 5)',
+    );
 
     // Cada combinación es un ranking independiente: adultos/masculino no mezcla niños.
     assert.deepEqual(
