@@ -99,6 +99,14 @@ const TAB_HASHES: Record<Tab, string> = {
   profile: '#perfil',
 };
 
+/** Pestaña que corresponde a un enlace directo tipo /#ranking. */
+function tabFromHash(hash: string): Tab {
+  if (hash === '#eventos') return 'events';
+  if (hash === '#ranking') return 'ranking';
+  if (hash === '#perfil') return 'profile';
+  return 'classes';
+}
+
 export default function App() {
   const [classes, setClasses] = useState<DojoClass[]>([]);
   const [confirmations, setConfirmations] = useState<ClassConfirmation[]>([]);
@@ -113,12 +121,20 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   // Apartados de la app: las clases de siempre, los eventos y el perfil del alumno.
-  const [tab, setTab] = useState<Tab>(() => {
-    if (window.location.hash === '#eventos') return 'events';
-    if (window.location.hash === '#ranking') return 'ranking';
-    if (window.location.hash === '#perfil') return 'profile';
-    return 'classes';
-  });
+  const [tab, setTab] = useState<Tab>(() => tabFromHash(window.location.hash));
+
+  // Los enlaces compartidos (/ranking, /eventos, /perfil) y los botones de
+  // atrás/adelante cambian el hash sin recargar la página: la pestaña se
+  // sincroniza también en ese caso, no solo al abrir la app.
+  useEffect(() => {
+    const syncTabWithHash = () => setTab(tabFromHash(window.location.hash));
+    window.addEventListener('hashchange', syncTabWithHash);
+    window.addEventListener('popstate', syncTabWithHash);
+    return () => {
+      window.removeEventListener('hashchange', syncTabWithHash);
+      window.removeEventListener('popstate', syncTabWithHash);
+    };
+  }, []);
 
   function changeTab(next: Tab) {
     setTab(next);
