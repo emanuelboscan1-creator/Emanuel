@@ -43,6 +43,14 @@ const SESSION_COLUMNS = 'select=token_hash,user_id,expires_at';
 // borrar una confirmación hecha después de esa hora, y el marcador evita
 // repetir el borrado en cada arranque.
 const CLEANUP_KEY = 'limpieza_confirmaciones_2026_12_02';
+const COMPETITORS_TABLE = 'dojo_competitors';
+const TOURNAMENTS_TABLE = 'dojo_tournaments';
+const RANKING_RECORDS_TABLE = 'dojo_ranking_records';
+const RANKING_CONFIG_KEY = 'ranking_config';
+const COMPETITOR_COLUMNS = 'select=id,name,category,gender,avatar,created_at,updated_at';
+const TOURNAMENT_COLUMNS = 'select=id,name,event_date,created_at';
+const RANKING_RECORD_COLUMNS =
+  'select=id,competitor_id,tournament_id,kind,extra_rule_id,label,notes,record_date,created_at';
 const CLEANUP_BEFORE = '2026-12-02T15:30:00.000Z';
 
 function storageError(message) {
@@ -138,6 +146,10 @@ function createSupabaseBackend({ url, key }) {
       // creada por una versión anterior se complete con la migración.
       await call(`${USERS_TABLE}?select=id,avatar&limit=1`);
       await call(`${SESSIONS_TABLE}?select=token_hash&limit=1`);
+      // Ranking de competidores: si faltan las tablas, ensureSchema las crea.
+      await call(`${COMPETITORS_TABLE}?select=id,avatar&limit=1`);
+      await call(`${TOURNAMENTS_TABLE}?select=id&limit=1`);
+      await call(`${RANKING_RECORDS_TABLE}?select=id,kind&limit=1`);
       await runOneTimeCleanup();
     },
 
@@ -353,6 +365,153 @@ function createSupabaseBackend({ url, key }) {
       });
       return null;
     },
+
+    /* ------------------------------- ranking ------------------------------- */
+
+    async getRankingConfig() {
+      const rows = await call(`${SETTINGS_TABLE}?select=value&key=eq.${RANKING_CONFIG_KEY}`);
+      const raw = rows?.[0]?.value;
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    },
+
+    async setRankingConfig(config) {
+      await call(`${SETTINGS_TABLE}?on_conflict=key`, {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{ key: RANKING_CONFIG_KEY, value: JSON.stringify(config) }]),
+      });
+      return config;
+    },
+
+    async listCompetitors() {
+      const rows = await call(`${COMPETITORS_TABLE}?${COMPETITOR_COLUMNS}&order=name.asc`);
+      return rows ?? [];
+    },
+
+    async getCompetitor(id) {
+      const rows = await call(
+        `${COMPETITORS_TABLE}?${COMPETITOR_COLUMNS}&id=eq.${encodeURIComponent(id)}`,
+      );
+      return rows?.[0] ?? null;
+    },
+
+    async addCompetitor(fields) {
+      const rows = await call(COMPETITORS_TABLE, {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([fields]),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async updateCompetitor(id, fields) {
+      const rows = await call(`${COMPETITORS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(fields),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async removeCompetitor(id) {
+      // Los resultados se borran primero por si la clave foránea no tiene cascada.
+      await call(`${RANKING_RECORDS_TABLE}?competitor_id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' },
+      });
+      await call(`${COMPETITORS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' },
+      });
+      return null;
+    },
+
+    async listTournaments() {
+      const rows = await call(`${TOURNAMENTS_TABLE}?${TOURNAMENT_COLUMNS}&order=event_date.desc`);
+      return rows ?? [];
+    },
+
+    async getTournament(id) {
+      const rows = await call(
+        `${TOURNAMENTS_TABLE}?${TOURNAMENT_COLUMNS}&id=eq.${encodeURIComponent(id)}`,
+      );
+      return rows?.[0] ?? null;
+    },
+
+    async addTournament(fields) {
+      const rows = await call(TOURNAMENTS_TABLE, {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([fields]),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async updateTournament(id, fields) {
+      const rows = await call(`${TOURNAMENTS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(fields),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async removeTournament(id) {
+      await call(`${RANKING_RECORDS_TABLE}?tournament_id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' },
+      });
+      await call(`${TOURNAMENTS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' },
+      });
+      return null;
+    },
+
+    async listRankingRecords() {
+      const rows = await call(
+        `${RANKING_RECORDS_TABLE}?${RANKING_RECORD_COLUMNS}&order=record_date.desc,created_at.desc`,
+      );
+      return rows ?? [];
+    },
+
+    async getRankingRecord(id) {
+      const rows = await call(
+        `${RANKING_RECORDS_TABLE}?${RANKING_RECORD_COLUMNS}&id=eq.${encodeURIComponent(id)}`,
+      );
+      return rows?.[0] ?? null;
+    },
+
+    async addRankingRecord(fields) {
+      const rows = await call(RANKING_RECORDS_TABLE, {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([fields]),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async updateRankingRecord(id, fields) {
+      const rows = await call(`${RANKING_RECORDS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(fields),
+      });
+      return rows?.[0] ?? null;
+    },
+
+    async removeRankingRecord(id) {
+      await call(`${RANKING_RECORDS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' },
+      });
+      return null;
+    },
   };
 }
 
@@ -367,6 +526,10 @@ function createFileBackend() {
     eventSignups: [],
     users: [],
     sessions: [],
+    competitors: [],
+    tournaments: [],
+    rankingRecords: [],
+    rankingConfig: null,
   };
   let writeChain = Promise.resolve();
 
@@ -407,6 +570,10 @@ function createFileBackend() {
         eventSignups: Array.isArray(parsed.eventSignups) ? parsed.eventSignups : [],
         users: Array.isArray(parsed.users) ? parsed.users : [],
         sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+        competitors: Array.isArray(parsed.competitors) ? parsed.competitors : [],
+        tournaments: Array.isArray(parsed.tournaments) ? parsed.tournaments : [],
+        rankingRecords: Array.isArray(parsed.rankingRecords) ? parsed.rankingRecords : [],
+        rankingConfig: parsed.rankingConfig ?? null,
       };
     } catch (error) {
       if (error.code !== 'ENOENT') {
@@ -630,6 +797,135 @@ function createFileBackend() {
       await persist();
       return null;
     },
+
+    /* ------------------------------- ranking ------------------------------- */
+
+    async getRankingConfig() {
+      return store.rankingConfig ?? null;
+    },
+
+    async setRankingConfig(config) {
+      store.rankingConfig = config;
+      await persist();
+      return config;
+    },
+
+    async listCompetitors() {
+      return store.competitors
+        .map((row) => ({ ...row }))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));
+    },
+
+    async getCompetitor(id) {
+      const row = store.competitors.find((item) => item.id === id);
+      return row ? { ...row } : null;
+    },
+
+    async addCompetitor(fields) {
+      const now = new Date().toISOString();
+      const row = {
+        id: crypto.randomUUID(),
+        avatar: '',
+        ...fields,
+        created_at: now,
+        updated_at: now,
+      };
+      store.competitors.push(row);
+      await persist();
+      return { ...row };
+    },
+
+    async updateCompetitor(id, fields) {
+      const row = store.competitors.find((item) => item.id === id);
+      if (!row) return null;
+      Object.assign(row, fields, { updated_at: new Date().toISOString() });
+      await persist();
+      return { ...row };
+    },
+
+    async removeCompetitor(id) {
+      store.rankingRecords = store.rankingRecords.filter((row) => row.competitor_id !== id);
+      store.competitors = store.competitors.filter((row) => row.id !== id);
+      await persist();
+      return null;
+    },
+
+    async listTournaments() {
+      return store.tournaments
+        .map((row) => ({ ...row }))
+        .sort((a, b) => String(b.event_date).localeCompare(String(a.event_date)));
+    },
+
+    async getTournament(id) {
+      const row = store.tournaments.find((item) => item.id === id);
+      return row ? { ...row } : null;
+    },
+
+    async addTournament(fields) {
+      const row = {
+        id: crypto.randomUUID(),
+        ...fields,
+        created_at: new Date().toISOString(),
+      };
+      store.tournaments.push(row);
+      await persist();
+      return { ...row };
+    },
+
+    async updateTournament(id, fields) {
+      const row = store.tournaments.find((item) => item.id === id);
+      if (!row) return null;
+      Object.assign(row, fields);
+      await persist();
+      return { ...row };
+    },
+
+    async removeTournament(id) {
+      store.rankingRecords = store.rankingRecords.filter((row) => row.tournament_id !== id);
+      store.tournaments = store.tournaments.filter((row) => row.id !== id);
+      await persist();
+      return null;
+    },
+
+    async listRankingRecords() {
+      return store.rankingRecords
+        .map((row) => ({ ...row }))
+        .sort(
+          (a, b) =>
+            String(b.record_date).localeCompare(String(a.record_date)) ||
+            String(b.created_at).localeCompare(String(a.created_at)),
+        );
+    },
+
+    async getRankingRecord(id) {
+      const row = store.rankingRecords.find((item) => item.id === id);
+      return row ? { ...row } : null;
+    },
+
+    async addRankingRecord(fields) {
+      const row = {
+        id: crypto.randomUUID(),
+        created_at: new Date().toISOString(),
+        ...fields,
+      };
+      store.rankingRecords.push(row);
+      await persist();
+      return { ...row };
+    },
+
+    async updateRankingRecord(id, fields) {
+      const row = store.rankingRecords.find((item) => item.id === id);
+      if (!row) return null;
+      Object.assign(row, fields);
+      await persist();
+      return { ...row };
+    },
+
+    async removeRankingRecord(id) {
+      store.rankingRecords = store.rankingRecords.filter((row) => row.id !== id);
+      await persist();
+      return null;
+    },
   };
 }
 
@@ -726,5 +1022,22 @@ export function createStorage() {
     createSession: (row) => active.createSession(row),
     getSession: (tokenHash) => active.getSession(tokenHash),
     deleteSession: (tokenHash) => active.deleteSession(tokenHash),
+    getRankingConfig: () => active.getRankingConfig(),
+    setRankingConfig: (config) => active.setRankingConfig(config),
+    listCompetitors: () => active.listCompetitors(),
+    getCompetitor: (id) => active.getCompetitor(id),
+    addCompetitor: (fields) => active.addCompetitor(fields),
+    updateCompetitor: (id, fields) => active.updateCompetitor(id, fields),
+    removeCompetitor: (id) => active.removeCompetitor(id),
+    listTournaments: () => active.listTournaments(),
+    getTournament: (id) => active.getTournament(id),
+    addTournament: (fields) => active.addTournament(fields),
+    updateTournament: (id, fields) => active.updateTournament(id, fields),
+    removeTournament: (id) => active.removeTournament(id),
+    listRankingRecords: () => active.listRankingRecords(),
+    getRankingRecord: (id) => active.getRankingRecord(id),
+    addRankingRecord: (fields) => active.addRankingRecord(fields),
+    updateRankingRecord: (id, fields) => active.updateRankingRecord(id, fields),
+    removeRankingRecord: (id) => active.removeRankingRecord(id),
   };
 }
