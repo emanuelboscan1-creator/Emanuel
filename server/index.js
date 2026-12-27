@@ -1937,7 +1937,7 @@ async function handleApi(request, response, url) {
       sendJson(response, 405, { error: 'Método no permitido.' });
       return true;
     }
-    if (!teacherAllowed(request, response, url, null)) return true;
+    if (!(await senpaiAllowed(request, response, url, null))) return true;
     const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
     sendJson(response, 200, await rankingAdminPayload(timeZone, url.searchParams.get('year')));
     return true;
@@ -1951,7 +1951,7 @@ async function handleApi(request, response, url) {
       sendJson(response, 400, { error: error.message });
       return true;
     }
-    if (!teacherAllowed(request, response, url, body)) return true;
+    if (!(await senpaiAllowed(request, response, url, body))) return true;
     const parsed = readRankingConfig(body);
     if (parsed.error) {
       sendJson(response, 400, { error: parsed.error });
@@ -1974,7 +1974,7 @@ async function handleApi(request, response, url) {
       sendJson(response, 400, { error: error.message });
       return true;
     }
-    if (!teacherAllowed(request, response, url, body)) return true;
+    if (!(await senpaiAllowed(request, response, url, body))) return true;
     const name = cleanName(body.name);
     if (name.length < 2 || name.length > 80) {
       sendJson(response, 400, { error: 'Escribe el nombre y apellido del competidor.' });
@@ -2033,7 +2033,7 @@ async function handleApi(request, response, url) {
         return true;
       }
     }
-    if (!teacherAllowed(request, response, url, body)) return true;
+    if (!(await senpaiAllowed(request, response, url, body))) return true;
     const id = decodeURIComponent(rankingCompetitorMatch[1]);
     if (!UUID_RE.test(id)) {
       sendJson(response, 404, { error: 'Ese competidor ya no existe.' });
@@ -2115,7 +2115,7 @@ async function handleApi(request, response, url) {
       sendJson(response, 400, { error: error.message });
       return true;
     }
-    if (!teacherAllowed(request, response, url, body)) return true;
+    if (!(await senpaiAllowed(request, response, url, body))) return true;
     const name = cleanShortText(body.name, 80);
     if (name.length < 2) {
       sendJson(response, 400, { error: 'Escribe el nombre del torneo.' });
@@ -2151,7 +2151,7 @@ async function handleApi(request, response, url) {
         return true;
       }
     }
-    if (!teacherAllowed(request, response, url, body)) return true;
+    if (!(await senpaiAllowed(request, response, url, body))) return true;
     const id = decodeURIComponent(rankingTournamentMatch[1]);
     if (!UUID_RE.test(id)) {
       sendJson(response, 404, { error: 'Ese torneo ya no existe.' });
@@ -2204,7 +2204,7 @@ async function handleApi(request, response, url) {
       sendJson(response, 400, { error: error.message });
       return true;
     }
-    if (!teacherAllowed(request, response, url, body)) return true;
+    if (!(await senpaiAllowed(request, response, url, body))) return true;
     const competitorId = String(body.competitor_id ?? '').trim();
     if (!UUID_RE.test(competitorId)) {
       sendJson(response, 400, { error: 'Elige el competidor.' });
@@ -2261,7 +2261,7 @@ async function handleApi(request, response, url) {
         return true;
       }
     }
-    if (!teacherAllowed(request, response, url, body)) return true;
+    if (!(await senpaiAllowed(request, response, url, body))) return true;
     const id = decodeURIComponent(rankingRecordMatch[1]);
     if (!UUID_RE.test(id)) {
       sendJson(response, 404, { error: 'Ese resultado ya no existe.' });
