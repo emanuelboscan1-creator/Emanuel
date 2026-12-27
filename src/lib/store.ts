@@ -122,6 +122,7 @@ export async function addConfirmation(
 export async function removeConfirmation(
   id: string,
   studentName?: string | null,
+  teacherPin?: string | null,
 ): Promise<void> {
   const params = new URLSearchParams();
   const tz = browserTimeZone();
@@ -130,6 +131,8 @@ export async function removeConfirmation(
   const query = params.toString() ? `?${params.toString()}` : '';
   await request<void>(`/api/confirmations/${encodeURIComponent(id)}${query}`, {
     method: 'DELETE',
+    // El Senpai puede quitar la asistencia de cualquier alumno con su código.
+    ...(teacherPin ? { headers: { 'x-teacher-pin': teacherPin } } : {}),
   });
 }
 

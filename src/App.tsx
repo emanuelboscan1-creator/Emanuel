@@ -437,18 +437,57 @@ export default function App() {
     }
   }
 
-  async function handleDeleteEvent(event: DojoEvent) {
-    if (!teacherPin) {
-      setToast('Escribe el código del sensei para borrar un evento.');
-      setEventFormOpen(true);
+  /** Abre el formulario para editar fecha, hora, título, info o foto. */
+  function handleEditEvent(event: DojoEvent) {
+    if (!isSenpai) {
+      setToast('Solo la cuenta del Senpai puede editar eventos.');
       return;
+    }
+    setEventError(null);
+    setEditingEvent(event);
+    setEventFormOpen(true);
+  }
+
+  async function handleUpdateEvent(event: DojoEvent, input: EventInput, pin: string) {
+    setEventBusy(true);
+    setEventError(null);
+    try {
+      await updateEvent(event.id, input, pin);
+      localStorage.setItem(TEACHER_PIN_KEY, pin);
+      setTeacherPin(pin);
+      await reloadEvents();
+      setEditingEvent(null);
+      setEventFormOpen(false);
+      setToast('Evento actualizado.');
+    } catch (error) {
+      setEventError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'No pudimos guardar los cambios del evento. Inténtalo de nuevo.',
+      );
+    } finally {
+      setEventBusy(false);
+    }
+  }
+
+  async function handleDeleteEvent(event: DojoEvent) {
+    if (!isSenpai) {
+      setToast('Solo la cuenta del Senpai puede borrar eventos.');
+      return;
+    }
+    let pin = teacherPin;
+    if (!pin) {
+      pin = window.prompt('Escribe el código del sensei para borrar el evento:')?.trim() ?? '';
+      if (!pin) return;
+      localStorage.setItem(TEACHER_PIN_KEY, pin);
+      setTeacherPin(pin);
     }
     if (!window.confirm(`¿Borrar el evento "${event.title}"? También se borran sus postulaciones.`)) {
       return;
     }
     setEventBusy(true);
     try {
-      await removeEvent(event.id, teacherPin);
+      await removeEvent(event.id, pin);
       await reloadEvents();
       setToast('Evento borrado.');
     } catch (error) {
@@ -459,6 +498,37 @@ export default function App() {
       );
     } finally {
       setEventBusy(false);
+    }
+  }
+
+  /** El Senpai quita la asistencia de cualquier alumno con su código. */
+  async function handleAdminCancel(confirmation: ClassConfirmation) {
+    if (!isSenpai) {
+      setToast('Solo la cuenta del Senpai puede administrar la asistencia.');
+      return;
+    }
+    let pin = teacherPin;
+    if (!pin) {
+      pin =
+        window.prompt('Escribe el código del sensei para administrar la asistencia:')?.trim() ?? '';
+      if (!pin) return;
+      localStorage.setItem(TEACHER_PIN_KEY, pin);
+      setTeacherPin(pin);
+    }
+    if (!window.confirm(`¿Quitar la asistencia de ${confirmation.student_name}?`)) return;
+    setCardBusy(true);
+    try {
+      await removeConfirmation(confirmation.id, confirmation.student_name, pin);
+      setConfirmations(await loadConfirmations());
+      setToast('Asistencia quitada.');
+    } catch (error) {
+      setToast(
+        error instanceof Error && error.message
+          ? error.message
+          : 'No pudimos quitar la asistencia. Inténtalo de nuevo.',
+      );
+    } finally {
+      setCardBusy(false);
     }
   }
 
@@ -723,11 +793,14 @@ export default function App() {
               setAccountModal('edit');
             }}
             onLogout={() => void handleLogout()}
+            senpaiConfigured={senpaiConfigured}
+            onClaimSenpai={handleClaimSenpai}
           />
         )}
 
         {tab === 'ranking' && (
           <RankingSection
+            isSenpai={isSenpai}
             savedPin={teacherPin}
             onSavePin={(pin) => {
               localStorage.setItem(TEACHER_PIN_KEY, pin);
@@ -895,7 +968,7 @@ export default function App() {
                 key={event.id}
                 event={event}
                 signups={eventSignups.filter((signup) => signup.event_id === event.id)}
-                canManage={Boolean(teacherPin)}
+                canManage={canAdmin}
                 busy={eventBusy}
                 onSignup={(target) => {
                   setEventError(null);
@@ -903,6 +976,7 @@ export default function App() {
                 }}
                 onLeave={handleLeaveEventSignup}
                 onDelete={handleDeleteEvent}
+                onEdit={handleEditEvent}
                 onOpenPerson={openEventPerson}
                 onOpenPhoto={openPhoto}
               />
@@ -918,7 +992,7 @@ export default function App() {
                     key={event.id}
                     event={event}
                     signups={eventSignups.filter((signup) => signup.event_id === event.id)}
-                    canManage={Boolean(teacherPin)}
+                    canManage={canAdmin}
                     busy={eventBusy}
                     onSignup={(target) => {
                       setEventError(null);
@@ -926,6 +1000,7 @@ export default function App() {
                     }}
                     onLeave={handleLeaveEventSignup}
                     onDelete={handleDeleteEvent}
+                    onEdit={handleEditEvent}
                     onOpenPerson={openEventPerson}
                     onOpenPhoto={openPhoto}
                   />
@@ -939,6 +1014,9 @@ export default function App() {
           <InstructorPanel
             classes={classes}
             confirmations={confirmations}
+            canAdmin={canAdmin}
+            adminBusy={cardBusy}
+            onAdminRemove={handleAdminCancel}
           />
         )}
 
@@ -985,12 +1063,18 @@ export default function App() {
 
       {eventFormOpen && (
         <EventFormModal
+          key={editingEvent?.id ?? 'new'}
           busy={eventBusy}
           error={eventError}
           savedPin={teacherPin}
-          onSubmit={handleCreateEvent}
+          initial={editingEvent}
+          onSubmit={(input, pin) => {
+            if (editingEvent) void handleUpdateEvent(editingEvent, input, pin);
+            else void handleCreateEvent(input, pin);
+          }}
           onClose={() => {
             setEventFormOpen(false);
+            setEditingEvent(null);
             setEventError(null);
           }}
         />
