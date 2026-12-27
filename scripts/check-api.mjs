@@ -770,7 +770,6 @@ async function checkEvents() {
 
     const remaining = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`);
     assert.equal(remaining.body.confirmations.length, 0, 'la asistencia administrada se borró');
-  }
   } finally {
     await server.stop();
   }
