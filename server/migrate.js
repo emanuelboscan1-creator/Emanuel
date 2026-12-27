@@ -154,6 +154,57 @@ CREATE UNIQUE INDEX IF NOT EXISTS dojo_users_email_unique ON dojo_users (lower(e
 -- Foto de perfil (opcional): imagen comprimida guardada como data URL.
 ALTER TABLE dojo_users ADD COLUMN IF NOT EXISTS avatar text NOT NULL DEFAULT '';
 
+-- Rol de la cuenta: SENPAI (administrador del dojo) o ALUMNO (usuario normal).
+-- Toda cuenta nace como ALUMNO; solo el código del Senpai puede autorizar una
+-- cuenta como SENPAI, y nunca puede haber más de una cuenta SENPAI.
+ALTER TABLE dojo_users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'ALUMNO';
+UPDATE dojo_users SET role = 'ALUMNO' WHERE role IS NULL OR role NOT IN ('SENPAI', 'ALUMNO');
+
+DO $$
+BEGIN
+  ALTER TABLE dojo_users
+    ADD CONSTRAINT dojo_users_role_check CHECK (role IN ('SENPAI', 'ALUMNO'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS dojo_users_single_senpai
+  ON dojo_users (role) WHERE role = 'SENPAI';
+
+-- Permisos por columna: con la llave pública (anon/authenticated) nadie puede
+-- escribir la columna role directamente por la API REST. El rol solo cambia
+-- con la función dojo_claim_senpai, que respeta el límite de una sola cuenta.
+REVOKE INSERT, UPDATE ON dojo_users FROM anon, authenticated;
+GRANT INSERT (email, password_hash, name, age, category, belt, avatar, created_at, updated_at)
+  ON dojo_users TO anon, authenticated;
+GRANT UPDATE (email, password_hash, name, age, category, belt, avatar, updated_at)
+  ON dojo_users TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION dojo_claim_senpai(p_user_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  already uuid;
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN false;
+  END IF;
+  SELECT id INTO already FROM dojo_users WHERE role = 'SENPAI' LIMIT 1;
+  IF already IS NOT NULL THEN
+    RETURN already = p_user_id;
+  END IF;
+  UPDATE dojo_users
+    SET role = 'SENPAI', updated_at = now()
+    WHERE id = p_user_id AND (updated_at IS NOT DISTINCT FROM updated_at);
+  RETURN FOUND;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION dojo_claim_senpai(uuid) FROM public;
+GRANT EXECUTE ON FUNCTION dojo_claim_senpai(uuid) TO anon, authenticated;
+
 -- Sesiones abiertas: se guarda el hash del token, nunca el token en claro.
 CREATE TABLE IF NOT EXISTS dojo_sessions (
   token_hash text PRIMARY KEY,
