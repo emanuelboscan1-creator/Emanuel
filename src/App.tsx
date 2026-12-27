@@ -354,7 +354,9 @@ export default function App() {
   // Rol autorizado en la base de datos: solo SENPAI administra, y además debe
   // escribir el código del sensei para las acciones sensibles.
   const isSenpai = account?.role === 'SENPAI';
-  const canAdmin = isSenpai && Boolean(teacherPin);
+  // Los controles de administración solo se muestran a la cuenta SENPAI; el
+  // servidor ademas exige el codigo del sensei en cada accion sensible.
+  const canAdmin = isSenpai;
 
   const upcomingEvents = useMemo(
     () =>
@@ -937,18 +939,21 @@ export default function App() {
                 Eventos
               </span>
               <div className="h-px flex-1 bg-gradient-to-r from-gold-500/40 to-transparent" />
-              <button
-                type="button"
-                id="publish-event"
-                onClick={() => {
-                  setEventError(null);
-                  setEventFormOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-gold-500/40 px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-gold-300 transition hover:bg-gold-500/10"
-              >
-                <Plus className="h-4 w-4" />
-                Publicar
-              </button>
+              {isSenpai && (
+                <button
+                  type="button"
+                  id="publish-event"
+                  onClick={() => {
+                    setEventError(null);
+                    setEditingEvent(null);
+                    setEventFormOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-gold-500/40 px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-gold-300 transition hover:bg-gold-500/10"
+                >
+                  <Plus className="h-4 w-4" />
+                  Publicar
+                </button>
+              )}
             </div>
 
             <p className="text-sm text-ink-400">
