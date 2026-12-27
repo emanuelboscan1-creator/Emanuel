@@ -1,4 +1,4 @@
-import { Clock, Lock, Users } from 'lucide-react';
+import { Clock, Loader2, Lock, Trash2, Users } from 'lucide-react';
 import type { ClassConfirmation, DojoClass } from '@/lib/supabase';
 import {
   classDisplayName,
@@ -12,9 +12,19 @@ import {
 interface InstructorPanelProps {
   classes: DojoClass[];
   confirmations: ClassConfirmation[];
+  /** Solo la cuenta SENPAI puede quitar una asistencia desde aquí. */
+  canAdmin?: boolean;
+  adminBusy?: boolean;
+  onAdminRemove?: (confirmation: ClassConfirmation) => void;
 }
 
-export default function InstructorPanel({ classes, confirmations }: InstructorPanelProps) {
+export default function InstructorPanel({
+  classes,
+  confirmations,
+  canAdmin = false,
+  adminBusy = false,
+  onAdminRemove,
+}: InstructorPanelProps) {
   if (classes.length === 0) return null;
 
   return (
@@ -91,6 +101,21 @@ export default function InstructorPanel({ classes, confirmations }: InstructorPa
                         {formatConfirmationTime(c.created_at)}
                       </span>
                       <span className="shrink-0 text-[10px] tabular-nums text-ink-600">#{i + 1}</span>
+                      {canAdmin && onAdminRemove && (
+                        <button
+                          type="button"
+                          onClick={() => onAdminRemove(c)}
+                          disabled={adminBusy}
+                          className="shrink-0 rounded-md p-1 text-ink-500 transition hover:bg-ink-800 hover:text-vermilion-400 disabled:opacity-40"
+                          aria-label={`Quitar la asistencia de ${c.student_name}`}
+                        >
+                          {adminBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>

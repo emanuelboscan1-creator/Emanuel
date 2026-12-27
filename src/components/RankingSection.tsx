@@ -21,6 +21,8 @@ import {
 interface RankingSectionProps {
   savedPin: string | null;
   onSavePin: (pin: string) => void;
+  /** Solo la cuenta SENPAI ve el panel de administración del ranking. */
+  isSenpai: boolean;
 }
 
 /** Círculo de foto de perfil; si el competidor no tiene foto, muestra sus iniciales. */
@@ -54,7 +56,7 @@ function Avatar({
  * Cualquiera puede consultar el ranking; solo el sensei, con su código, puede
  * registrar torneos, resultados y puntuación desde el panel.
  */
-export default function RankingSection({ savedPin, onSavePin }: RankingSectionProps) {
+export default function RankingSection({ savedPin, onSavePin, isSenpai }: RankingSectionProps) {
   const [data, setData] = useState<RankingPublicData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -135,14 +137,16 @@ export default function RankingSection({ savedPin, onSavePin }: RankingSectionPr
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Actualizar</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setAdminOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-gold-500/40 px-2.5 py-2 text-xs font-semibold uppercase tracking-wider text-gold-300 transition hover:bg-gold-500/10"
-            >
-              <Lock className="h-3.5 w-3.5" />
-              Panel del sensei
-            </button>
+            {isSenpai && (
+              <button
+                type="button"
+                onClick={() => setAdminOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gold-500/40 px-2.5 py-2 text-xs font-semibold uppercase tracking-wider text-gold-300 transition hover:bg-gold-500/10"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                Panel del sensei
+              </button>
+            )}
           </div>
         </div>
 
@@ -510,7 +514,7 @@ export default function RankingSection({ savedPin, onSavePin }: RankingSectionPr
         </div>
       )}
 
-      {adminOpen && (
+      {isSenpai && adminOpen && (
         <RankingAdminModal
           savedPin={savedPin}
           onSavePin={onSavePin}

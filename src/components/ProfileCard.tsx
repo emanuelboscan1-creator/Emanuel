@@ -1,4 +1,5 @@
-import { LogIn, LogOut, Pencil, UserPlus, UserRound } from 'lucide-react';
+import { useState } from 'react';
+import { LogIn, LogOut, Pencil, ShieldCheck, UserPlus, UserRound } from 'lucide-react';
 import type { AccountUser } from '@/lib/account';
 import { initials } from '@/lib/format';
 
@@ -6,10 +7,14 @@ interface ProfileCardProps {
   user: AccountUser | null;
   loading: boolean;
   busy: boolean;
+  /** Ya existe una cuenta SENPAI autorizada en el dojo. */
+  senpaiConfigured: boolean;
   onRegister: () => void;
   onLogin: () => void;
   onEdit: () => void;
   onLogout: () => void;
+  /** Autoriza esta cuenta como SENPAI con el código del sensei. */
+  onClaimSenpai: (pin: string) => Promise<void>;
 }
 
 /** Color de la insignia según el cinturón del alumno. */
@@ -35,7 +40,33 @@ export default function ProfileCard({
   onLogin,
   onEdit,
   onLogout,
+  senpaiConfigured,
+  onClaimSenpai,
 }: ProfileCardProps) {
+  const [claimPin, setClaimPin] = useState('');
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const isSenpai = user?.role === 'SENPAI';
+
+  async function handleClaim() {
+    const pin = claimPin.trim();
+    if (!pin || claimBusy) return;
+    setClaimBusy(true);
+    setClaimError(null);
+    try {
+      await onClaimSenpai(pin);
+      setClaimPin('');
+    } catch (error) {
+      setClaimError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'No pudimos autorizar la cuenta de Senpai.',
+      );
+    } finally {
+      setClaimBusy(false);
+    }
+  }
+
   if (loading) {
     return (
       <section className="rounded-2xl border border-gold-500/25 bg-ink-900/70 p-6 text-center">
@@ -101,7 +132,16 @@ export default function ProfileCard({
           </div>
           <div className="min-w-0">
             <p className="font-display text-[10px] uppercase tracking-[0.3em] text-gold-600">
-              Mi perfil
+              Mi perfil{' '}
+              <span
+                className={`ml-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-bold tracking-[0.14em] ${
+                  isSenpai
+                    ? 'border-gold-500/60 bg-gold-500/15 text-gold-200'
+                    : 'border-ink-600 bg-ink-950/60 text-ink-400'
+                }`}
+              >
+                {isSenpai ? 'SENPAI · Administrador' : 'ALUMNO'}
+              </span>
             </p>
             <h2 className="truncate font-display text-xl font-bold uppercase tracking-[0.06em] text-ink-50">
               {user.name}
@@ -155,6 +195,42 @@ export default function ProfileCard({
             Cerrar sesión
           </button>
         </div>
+
+        {/* El código del sensei sirve únicamente para autorizar UNA cuenta como
+            SENPAI en la base de datos; una vez existe, los alumnos no pueden
+            usarlo para ascender su cuenta. */}
+        {!isSenpai && !senpaiConfigured && (
+          <div className="mt-4 rounded-xl border border-gold-500/25 bg-ink-950/60 p-4">
+            <p className="inline-flex items-center gap-2 font-display text-xs font-semibold uppercase tracking-[0.16em] text-gold-300">
+              <ShieldCheck className="h-4 w-4" />
+              Autorizar cuenta de Senpai
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-ink-400">
+              Solo el sensei conoce este código. Escribe el código del sensei para que esta
+              cuenta quede como administrador en la base de datos.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <input
+                id="claim-senpai-pin"
+                type="password"
+                value={claimPin}
+                onChange={(event) => setClaimPin(event.target.value)}
+                placeholder="Código del sensei"
+                autoComplete="off"
+                className="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2.5 text-sm text-ink-100 placeholder-ink-500 outline-none transition focus:border-gold-500 focus:ring-2 focus:ring-gold-500/30"
+              />
+              <button
+                type="button"
+                onClick={() => void handleClaim()}
+                disabled={!claimPin.trim() || claimBusy}
+                className="shrink-0 rounded-lg border border-gold-500/50 px-3 py-2.5 font-display text-xs font-bold uppercase tracking-[0.12em] text-gold-300 transition hover:bg-gold-500/10 disabled:opacity-50"
+              >
+                {claimBusy ? 'Validando…' : 'Autorizar'}
+              </button>
+            </div>
+            {claimError && <p className="mt-2 text-xs text-vermilion-400">{claimError}</p>}
+          </div>
+        )}
       </div>
     </section>
   );

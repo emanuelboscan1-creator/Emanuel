@@ -1,15 +1,22 @@
 import { useState } from 'react';
 import { CalendarPlus, ImagePlus, Loader2, Trash2, X } from 'lucide-react';
 import type { EventInput } from '@/lib/store';
-import type { EventKind } from '@/lib/supabase';
+import type { DojoEvent, EventKind } from '@/lib/supabase';
 import { EVENT_KINDS } from '@/lib/format';
 
 interface EventFormModalProps {
   busy: boolean;
   error: string | null;
   savedPin: string | null;
+  /** Evento que se está editando; null cuando se publica uno nuevo. */
+  initial?: DojoEvent | null;
   onSubmit: (input: EventInput, pin: string) => void;
   onClose: () => void;
+}
+
+/** Hora y minuto del evento como texto HH:MM para el campo de hora. */
+function timeText(event: DojoEvent): string {
+  return `${String(event.hour).padStart(2, '0')}:${String(event.minute).padStart(2, '0')}`;
 }
 
 /** Fecha de hoy + 7 días en formato YYYY-MM-DD (hora local del teléfono). */
@@ -59,17 +66,20 @@ export default function EventFormModal({
   busy,
   error,
   savedPin,
+  initial = null,
   onSubmit,
   onClose,
 }: EventFormModalProps) {
-  const [kind, setKind] = useState<EventKind>('torneo');
-  const [title, setTitle] = useState('');
-  const [date, setDate] = useState(defaultDate);
-  const [time, setTime] = useState('09:00');
-  const [info, setInfo] = useState('');
+  const editing = Boolean(initial);
+  const initialImage = initial?.image_url ?? '';
+  const [kind, setKind] = useState<EventKind>(initial?.kind ?? 'torneo');
+  const [title, setTitle] = useState(initial?.title ?? '');
+  const [date, setDate] = useState(initial?.date ?? defaultDate());
+  const [time, setTime] = useState(initial ? timeText(initial) : '09:00');
+  const [info, setInfo] = useState(initial?.info ?? '');
   const [pin, setPin] = useState(savedPin ?? '');
-  const [photo, setPhoto] = useState('');
-  const [imageLink, setImageLink] = useState('');
+  const [photo, setPhoto] = useState(initialImage.startsWith('data:') ? initialImage : '');
+  const [imageLink, setImageLink] = useState(initialImage.startsWith('data:') ? '' : initialImage);
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
 
@@ -121,7 +131,7 @@ export default function EventFormModal({
         </button>
 
         <h2 className="font-display text-2xl font-semibold uppercase tracking-[0.12em] text-gold-300">
-          Publicar evento
+          {editing ? 'Editar evento' : 'Publicar evento'}
         </h2>
         <p className="mt-1 text-sm text-ink-400">
           Torneos, exámenes de grado y convivencias. Los alumnos verán la fecha, la hora y esta
@@ -322,7 +332,13 @@ export default function EventFormModal({
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-gold-700 via-gold-400 to-gold-600 px-4 py-3 font-display text-sm font-bold uppercase tracking-[0.16em] text-ink-950 transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:from-ink-800 disabled:via-ink-700 disabled:to-ink-800 disabled:text-ink-500"
           >
             <CalendarPlus className="h-4 w-4" />
-            {busy ? 'Publicando…' : 'Publicar evento'}
+            {editing
+              ? busy
+                ? 'Guardando…'
+                : 'Guardar cambios'
+              : busy
+                ? 'Publicando…'
+                : 'Publicar evento'}
           </button>
         </form>
       </div>

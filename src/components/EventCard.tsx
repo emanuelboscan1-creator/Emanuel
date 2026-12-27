@@ -6,6 +6,7 @@ import {
   Info,
   Loader2,
   Maximize2,
+  Pencil,
   Trash2,
   UserMinus,
   UserPlus,
@@ -23,6 +24,8 @@ interface EventCardProps {
   onSignup: (event: DojoEvent) => void;
   onLeave: (signup: EventSignup) => void;
   onDelete: (event: DojoEvent) => void;
+  /** Editar fecha, hora, título, información o foto (solo Senpai). */
+  onEdit: (event: DojoEvent) => void;
   /** Ver el perfil del alumno postulado. */
   onOpenPerson: (signup: EventSignup) => void;
   /** Ver la foto de perfil en grande. */
@@ -44,6 +47,7 @@ export default function EventCard({
   onSignup,
   onLeave,
   onDelete,
+  onEdit,
   onOpenPerson,
   onOpenPhoto,
 }: EventCardProps) {
@@ -132,15 +136,26 @@ export default function EventCard({
           </h3>
         </div>
         {canManage && (
-          <button
-            type="button"
-            onClick={() => onDelete(event)}
-            disabled={busy}
-            className="rounded-lg border border-ink-700 p-2 text-ink-500 transition hover:border-vermilion-500/50 hover:text-vermilion-400 disabled:opacity-40"
-            aria-label={`Borrar el evento ${event.title}`}
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onEdit(event)}
+              disabled={busy}
+              className="rounded-lg border border-ink-700 p-2 text-ink-500 transition hover:border-gold-500/50 hover:text-gold-300 disabled:opacity-40"
+              aria-label={`Editar el evento ${event.title}`}
+            >
+              <Pencil className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onDelete(event)}
+              disabled={busy}
+              className="rounded-lg border border-ink-700 p-2 text-ink-500 transition hover:border-vermilion-500/50 hover:text-vermilion-400 disabled:opacity-40"
+              aria-label={`Borrar el evento ${event.title}`}
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
         )}
       </div>
 
