@@ -22,7 +22,8 @@ import EventSignupModal from '@/components/EventSignupModal';
 import PersonProfileModal from '@/components/PersonProfileModal';
 import PhotoLightbox from '@/components/PhotoLightbox';
 import {
-  fetchAccount,
+  claimSenpai,
+  fetchAccountState,
   loadGoogleConfig,
   loginAccount,
   loginWithGoogle,
@@ -58,6 +59,7 @@ import {
   removeEvent,
   removeEventSignup,
   subscribeUpdates,
+  updateEvent,
   type EventInput,
   type PublicProfile,
 } from '@/lib/store';
@@ -193,6 +195,7 @@ export default function App() {
     localStorage.getItem(TEACHER_PIN_KEY),
   );
   const [eventFormOpen, setEventFormOpen] = useState(false);
+  const [editingEvent, setEditingEvent] = useState<DojoEvent | null>(null);
   const [signupTarget, setSignupTarget] = useState<DojoEvent | null>(null);
   const [eventBusy, setEventBusy] = useState(false);
   const [eventError, setEventError] = useState<string | null>(null);
@@ -203,6 +206,8 @@ export default function App() {
   const [accountModal, setAccountModal] = useState<'register' | 'login' | 'edit' | null>(null);
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
+  // Si ya existe una cuenta SENPAI autorizada en el dojo (lo dice la base).
+  const [senpaiConfigured, setSenpaiConfigured] = useState(false);
 
   // Perfil de un compañero y su foto en grande: se abren al tocar una
   // confirmación de la lista de cada clase.
@@ -271,9 +276,11 @@ export default function App() {
   // Recuerda la cuenta que ya entró en este teléfono.
   useEffect(() => {
     let active = true;
-    void fetchAccount()
-      .then((user) => {
-        if (active) setAccount(user);
+    void fetchAccountState()
+      .then((state) => {
+        if (!active) return;
+        setAccount(state.user);
+        setSenpaiConfigured(state.senpaiConfigured);
       })
       .finally(() => {
         if (active) setAccountLoading(false);
@@ -344,6 +351,10 @@ export default function App() {
   const totalConfirmed = confirmations.length;
   // Saludo: nombre confirmado en este teléfono o, si hay sesión, el nombre de la cuenta.
   const greetingName = myName ?? account?.name ?? null;
+  // Rol autorizado en la base de datos: solo SENPAI administra, y además debe
+  // escribir el código del sensei para las acciones sensibles.
+  const isSenpai = account?.role === 'SENPAI';
+  const canAdmin = isSenpai && Boolean(teacherPin);
 
   const upcomingEvents = useMemo(
     () =>
@@ -518,6 +529,14 @@ export default function App() {
   }
 
   /* ------------------------------- cuenta ------------------------------- */
+
+  /** Autoriza esta cuenta como SENPAI con el código del sensei (una sola vez). */
+  async function handleClaimSenpai(pin: string) {
+    const user = await claimSenpai(pin);
+    setAccount(user);
+    setSenpaiConfigured(true);
+    setToast('Tu cuenta quedó autorizada como Senpai (administrador).');
+  }
 
   async function handleAccountSubmit(draft: AccountDraft) {
     setAccountBusy(true);
