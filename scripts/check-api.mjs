@@ -97,6 +97,66 @@ async function api(base, pathname, init) {
   return { status: response.status, body };
 }
 
+/**
+ * Crea la cuenta del Senpai (nace ALUMNO) y la autoriza con el código del
+ * sensei. Devuelve el token de sesión de la cuenta SENPAI y el de un alumno
+ * normal para comprobar que el alumno nunca administra.
+ */
+async function createRoles(base, pin) {
+  const register = (email, name, category) =>
+    api(base, '/api/account/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        email,
+        password: 'clave-segura',
+        name,
+        age: category === 'Adultos' ? 38 : 12,
+        category,
+        belt: 'Negro',
+      }),
+    });
+
+  const senpai = await register('senpai@dojo.test', 'Sensei Kemono', 'Adultos');
+  assert.equal(senpai.status, 201, 'se crea la cuenta del sensei');
+  assert.equal(senpai.body.user.role, 'ALUMNO', 'una cuenta nueva nace como ALUMNO');
+
+  // Sin sesión el rol no se puede reclamar.
+  const anonymous = await api(base, '/api/account/senpai', {
+    method: 'POST',
+    body: JSON.stringify({ pin }),
+  });
+  assert.equal(anonymous.status, 401, 'sin sesión no se autoriza el rol SENPAI');
+
+  const alumno = await register('alumno@dojo.test', 'Ana Alumna', 'Niños');
+  assert.equal(alumno.status, 201, 'se crea la cuenta de alumno');
+
+  // El alumno escribe el código correcto: no se convierte en Senpai.
+  const badClaim = await api(base, '/api/account/senpai', {
+    method: 'POST',
+    headers: { 'x-user-token': alumno.body.token },
+    body: JSON.stringify({ pin: 'codigo-equivocado' }),
+  });
+  assert.equal(badClaim.status, 403, 'con un código incorrecto no se autoriza como Senpai');
+
+  const claimed = await api(base, '/api/account/senpai', {
+    method: 'POST',
+    headers: { 'x-user-token': senpai.body.token },
+    body: JSON.stringify({ pin }),
+  });
+  assert.equal(claimed.status, 200, 'el código del sensei autoriza la cuenta como SENPAI');
+  assert.equal(claimed.body.user.role, 'SENPAI', 'la cuenta queda con rol SENPAI');
+
+  // Una vez autorizada la cuenta del Senpai, ninguna otra puede reclamar el rol.
+  const secondClaim = await api(base, '/api/account/senpai', {
+    method: 'POST',
+    headers: { 'x-user-token': alumno.body.token },
+    body: JSON.stringify({ pin }),
+  });
+  assert.equal(secondClaim.status, 409, 'ya existe una cuenta SENPAI autorizada');
+
+  return { senpaiToken: senpai.body.token, alumnoToken: alumno.body.token };
+}
+
 /* ------------------------ Escenario 1: archivo local ----------------------- */
 
 async function checkFileStorage() {

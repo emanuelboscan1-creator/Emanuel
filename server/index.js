@@ -1182,13 +1182,9 @@ async function handleApi(request, response, url) {
       requestedName.length >= 3 &&
       requestedName === normalizeName(existing.student_name);
     if (!ownsRow && !claimsLegacy) {
-      sendJson(response, 403, { error: 'Solo puedes cancelar tu propia asistencia.' });
-      return true;
-    }
-    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
-    // El Senpai con su sesión y su código puede administrar la asistencia y
-    // quitar cualquier confirmación, sin dueño ni límite de hora.
-    if (!ownsRow && !claimsLegacy) {
+      // El Senpai con su sesión y su código puede administrar la asistencia y
+      // quitar cualquier confirmación, sin dueño ni límite de hora. Un alumno
+      // (aunque escriba el código) nunca pasa.
       const adminUser = await sessionUser(request, url).catch(() => null);
       const adminIp = request.socket.remoteAddress ?? 'desconocido';
       if (
@@ -1201,7 +1197,10 @@ async function handleApi(request, response, url) {
         response.writeHead(204).end();
         return true;
       }
+      sendJson(response, 403, { error: 'Solo puedes cancelar tu propia asistencia.' });
+      return true;
     }
+    const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
     // La fecha sale del propio id de la clase, así el límite se respeta aunque la
     // clase ya no aparezca en la lista de la app.
     const classDate = classDateFromId(existing.class_id);
