@@ -277,8 +277,29 @@ const RANKING_EXTRAS_MAX = 20;
 const RANKING_BODY_MAX = 480 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** ¿El código del sensei es correcto? Devuelve false y responde si no lo es. */
-function teacherAllowed(request, response, url, body) {
+function isSenpai(user) {
+  return Boolean(user && String(user.role ?? '') === 'SENPAI');
+}
+
+/**
+ * Permiso administrativo: hace falta una sesión abierta de una cuenta SENPAI
+ * autorizada en la base de datos Y el código del sensei. Un alumno (o alguien
+ * sin sesión) nunca pasa, aunque escriba el código. Devuelve false y responde.
+ */
+async function senpaiAllowed(request, response, url, body) {
+  const user = await sessionUser(request, url);
+  if (!user) {
+    sendJson(response, 401, {
+      error: 'Entra con tu cuenta de Senpai para hacer cambios administrativos.',
+    });
+    return false;
+  }
+  if (!isSenpai(user)) {
+    sendJson(response, 403, {
+      error: 'Solo la cuenta del Senpai puede hacer cambios administrativos.',
+    });
+    return false;
+  }
   const ip = request.socket.remoteAddress ?? 'desconocido';
   if (pinBlocked(ip)) {
     sendJson(response, 429, {
@@ -809,6 +830,7 @@ function publicUser(user) {
     category: user.category ?? '',
     belt: user.belt ?? '',
     avatar: user.avatar ?? '',
+    role: isSenpai(user) ? 'SENPAI' : 'ALUMNO',
     created_at: user.created_at,
   };
 }
@@ -1082,7 +1104,22 @@ async function handleApi(request, response, url) {
     } catch {
       account = null;
     }
-    const studentName = account?.name?.trim() ? account.name : cleanName(body.student_name);
+    // El Senpai puede administrar la asistencia: con su sesión y su código
+    // puede confirmar a un alumno aunque la hora de cierre ya haya pasado.
+    let adminForStudent = false;
+    if (isSenpai(account) && body.student_name) {
+      const adminIp = request.socket.remoteAddress ?? 'desconocido';
+      const adminPin = body.pin ?? readTeacherPin(request, url);
+      if (!pinBlocked(adminIp) && pinMatches(adminPin)) {
+        pinAttempts.delete(adminIp);
+        adminForStudent = true;
+      }
+    }
+    const studentName = adminForStudent
+      ? cleanName(body.student_name)
+      : account?.name?.trim()
+        ? account.name
+        : cleanName(body.student_name);
 
     if (!target) {
       sendJson(response, 404, { error: 'Esa clase ya no está disponible.' });
@@ -1092,7 +1129,7 @@ async function handleApi(request, response, url) {
       sendJson(response, 400, { error: 'Escribe tu nombre y apellido (entre 3 y 60 letras).' });
       return true;
     }
-    if (confirmationsClosed(target.date, timeZone)) {
+    if (!adminForStudent && confirmationsClosed(target.date, timeZone)) {
       sendJson(response, 403, {
         error: `Las confirmaciones cerraron a las ${CONFIRM_CUTOFF_LABEL}.`,
       });
@@ -1112,12 +1149,16 @@ async function handleApi(request, response, url) {
     const confirmation = await storage.addConfirmation({
       class_id: target.id,
       student_name: studentName,
-      owner_token: ownerToken,
-      user_id: account?.id ?? null,
+      owner_token: adminForStudent ? null : ownerToken,
+      user_id: adminForStudent ? null : (account?.id ?? null),
     });
     const { owner_token: _ownerToken, ...safeConfirmation } = confirmation ?? {};
     sendJson(response, 201, {
-      confirmation: { ...safeConfirmation, avatar: account?.avatar ?? '', mine: true },
+      confirmation: {
+        ...safeConfirmation,
+        avatar: adminForStudent ? '' : (account?.avatar ?? ''),
+        mine: !adminForStudent,
+      },
     });
     return true;
   }
@@ -1145,6 +1186,22 @@ async function handleApi(request, response, url) {
       return true;
     }
     const timeZone = await resolveTimeZone(url.searchParams.get('tz'));
+    // El Senpai con su sesión y su código puede administrar la asistencia y
+    // quitar cualquier confirmación, sin dueño ni límite de hora.
+    if (!ownsRow && !claimsLegacy) {
+      const adminUser = await sessionUser(request, url).catch(() => null);
+      const adminIp = request.socket.remoteAddress ?? 'desconocido';
+      if (
+        isSenpai(adminUser) &&
+        !pinBlocked(adminIp) &&
+        pinMatches(readTeacherPin(request, url))
+      ) {
+        pinAttempts.delete(adminIp);
+        await storage.removeConfirmation(id);
+        response.writeHead(204).end();
+        return true;
+      }
+    }
     // La fecha sale del propio id de la clase, así el límite se respeta aunque la
     // clase ya no aparezca en la lista de la app.
     const classDate = classDateFromId(existing.class_id);
@@ -1172,7 +1229,11 @@ async function handleApi(request, response, url) {
       sendJson(response, 401, { error: 'No hay una sesión abierta.' });
       return true;
     }
-    sendJson(response, 200, { user: publicUser(user) });
+    const senpai = await storage.findSenpai().catch(() => null);
+    sendJson(response, 200, {
+      user: publicUser(user),
+      senpai_configured: Boolean(senpai),
+    });
     return true;
   }
 
@@ -1182,6 +1243,15 @@ async function handleApi(request, response, url) {
       body = await readJsonBody(request, USER_BODY_MAX);
     } catch (error) {
       sendJson(response, 400, { error: error.message });
+      return true;
+    }
+
+    // Una cuenta nueva siempre nace como ALUMNO: nadie puede registrarse como
+    // Senpai ni mandar su propio rol. El rol solo lo autoriza el código.
+    if (body.role !== undefined) {
+      sendJson(response, 403, {
+        error: 'El rol de una cuenta solo lo autoriza el código del Senpai.',
+      });
       return true;
     }
 
@@ -1356,6 +1426,14 @@ async function handleApi(request, response, url) {
       return true;
     }
 
+    // Un alumno no puede cambiar su propio rol (ni mandar role a escondidas).
+    if (body.role !== undefined) {
+      sendJson(response, 403, {
+        error: 'No puedes cambiar tu rol. Solo el código del Senpai autoriza una cuenta admin.',
+      });
+      return true;
+    }
+
     const fields = {};
     if (body.name !== undefined) {
       const name = cleanShortText(body.name, 60);
@@ -1425,6 +1503,63 @@ async function handleApi(request, response, url) {
     return true;
   }
 
+  // Autoriza una cuenta ya existente como SENPAI usando el código del sensei.
+  // Solo puede existir una cuenta SENPAI: si ya hay una autorizada, ninguna
+  // otra cuenta puede reclamar el rol aunque escriba el código.
+  if (pathname === '/api/account/senpai' && request.method === 'POST') {
+    let body;
+    try {
+      body = await readJsonBody(request);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+    const current = await sessionUser(request, url);
+    if (!current) {
+      sendJson(response, 401, {
+        error: 'Entra a tu cuenta primero y luego escribe el código del Senpai.',
+      });
+      return true;
+    }
+    const ip = request.socket.remoteAddress ?? 'desconocido';
+    if (pinBlocked(ip)) {
+      sendJson(response, 429, {
+        error: 'Demasiados intentos con el código. Espera un minuto e inténtalo otra vez.',
+      });
+      return true;
+    }
+    if (!pinMatches(body.pin ?? readTeacherPin(request, url))) {
+      registerPinFailure(ip);
+      sendJson(response, 403, { error: 'Código del sensei incorrecto.' });
+      return true;
+    }
+    pinAttempts.delete(ip);
+
+    const configuredEmail = String(process.env.DOJO_SENPAI_EMAIL || '').trim().toLowerCase();
+    if (configuredEmail && String(current.email ?? '').toLowerCase() !== configuredEmail) {
+      sendJson(response, 403, {
+        error: 'El código solo autoriza la cuenta configurada del Senpai.',
+      });
+      return true;
+    }
+
+    const existing = await storage.findSenpai();
+    if (existing && existing.id !== current.id) {
+      sendJson(response, 409, {
+        error: 'Ya existe una cuenta de Senpai autorizada. Pide al Senpai que administre con su cuenta.',
+      });
+      return true;
+    }
+
+    const updated = isSenpai(current) ? current : await storage.claimSenpai(current.id);
+    if (!updated || !isSenpai(updated)) {
+      sendJson(response, 409, { error: 'No se pudo autorizar la cuenta de Senpai.' });
+      return true;
+    }
+    sendJson(response, 200, { user: publicUser(updated), senpai_configured: true });
+    return true;
+  }
+
   if (pathname === '/api/account/options' && request.method === 'GET') {
     sendJson(response, 200, { categories: USER_CATEGORIES, belts: USER_BELTS });
     return true;
@@ -1479,19 +1614,7 @@ async function handleApi(request, response, url) {
       return true;
     }
 
-    const ip = request.socket.remoteAddress ?? 'desconocido';
-    if (pinBlocked(ip)) {
-      sendJson(response, 429, {
-        error: 'Demasiados intentos con el código. Espera un minuto e inténtalo otra vez.',
-      });
-      return true;
-    }
-    if (!pinMatches(body.pin ?? readTeacherPin(request, url))) {
-      registerPinFailure(ip);
-      sendJson(response, 403, { error: 'Código del sensei incorrecto.' });
-      return true;
-    }
-    pinAttempts.delete(ip);
+    if (!(await senpaiAllowed(request, response, url, body))) return true;
 
     const timeZone = await resolveTimeZone(body.tz);
     const kind = String(body.kind ?? '').trim();
@@ -1565,8 +1688,17 @@ async function handleApi(request, response, url) {
       requestedName.length >= 3 &&
       requestedName === normalizeName(existing.student_name);
     if (!ownsRow && !claimsLegacy) {
-      sendJson(response, 403, { error: 'Solo puedes quitar tu propia postulación.' });
-      return true;
+      const adminUser = await sessionUser(request, url).catch(() => null);
+      const adminIp = request.socket.remoteAddress ?? 'desconocido';
+      const canAdmin =
+        isSenpai(adminUser) &&
+        !pinBlocked(adminIp) &&
+        pinMatches(readTeacherPin(request, url));
+      if (!canAdmin) {
+        sendJson(response, 403, { error: 'Solo puedes quitar tu propia postulación.' });
+        return true;
+      }
+      pinAttempts.delete(adminIp);
     }
     await storage.removeEventSignup(signupId);
     response.writeHead(204).end();
@@ -1623,20 +1755,100 @@ async function handleApi(request, response, url) {
   }
 
   const eventMatch = /^\/api\/events\/([^/]+)$/.exec(pathname);
+  if (eventMatch && request.method === 'PATCH') {
+    // Editar un evento (fecha, hora, título, información, foto) es solo del Senpai.
+    let body;
+    try {
+      body = await readJsonBody(request, EVENT_BODY_MAX);
+    } catch (error) {
+      sendJson(response, 400, { error: error.message });
+      return true;
+    }
+    if (!(await senpaiAllowed(request, response, url, body))) return true;
+
+    const id = decodeURIComponent(eventMatch[1]);
+    const existing = await storage.getEvent(id);
+    if (!existing) {
+      sendJson(response, 404, { error: 'Ese evento ya no existe.' });
+      return true;
+    }
+
+    const timeZone = await resolveTimeZone(body.tz);
+    const fields = {};
+    if (body.kind !== undefined) {
+      const kind = String(body.kind ?? '').trim();
+      if (!EVENT_KIND_KEYS.includes(kind)) {
+        sendJson(response, 400, { error: 'Elige el tipo de evento.' });
+        return true;
+      }
+      fields.kind = kind;
+    }
+    if (body.title !== undefined) {
+      const title = String(body.title ?? '').replace(/\s+/g, ' ').trim();
+      if (title.length < 3 || title.length > EVENT_TITLE_MAX) {
+        sendJson(response, 400, { error: 'El título debe tener entre 3 y 80 letras.' });
+        return true;
+      }
+      fields.title = title;
+    }
+    if (body.date !== undefined) {
+      const date = normalizeEventDate(body.date);
+      if (!date) {
+        sendJson(response, 400, { error: 'Elige una fecha válida para el evento.' });
+        return true;
+      }
+      if (date < todayInZone(timeZone)) {
+        sendJson(response, 400, { error: 'La fecha del evento ya pasó.' });
+        return true;
+      }
+      fields.event_date = date;
+    }
+    if (body.hour !== undefined) {
+      const hour = readClock(body.hour, 23);
+      if (hour === null) {
+        sendJson(response, 400, { error: 'Elige la hora del evento.' });
+        return true;
+      }
+      fields.start_hour = hour;
+    }
+    if (body.minute !== undefined) {
+      const minute = readClock(body.minute, 59);
+      if (minute === null) {
+        sendJson(response, 400, { error: 'Elige la hora del evento.' });
+        return true;
+      }
+      fields.start_minute = minute;
+    }
+    if (body.info !== undefined) {
+      fields.info = String(body.info ?? '').trim().slice(0, EVENT_INFO_MAX);
+    }
+    if (body.image !== undefined) {
+      const image = readEventImage(body.image);
+      if (image.error) {
+        sendJson(response, 400, { error: image.error });
+        return true;
+      }
+      if (image.value) fields.image_url = image.value;
+    }
+    if (Object.keys(fields).length === 0) {
+      const count = (await storage.listEventSignups([id])).length;
+      sendJson(response, 200, { event: publicEvent(existing, timeZone, count) });
+      return true;
+    }
+
+    const updated = await storage.updateEvent(id, fields);
+    if (!updated) {
+      sendJson(response, 500, { error: 'No pudimos guardar los cambios del evento.' });
+      return true;
+    }
+    const count = (await storage.listEventSignups([id])).length;
+    sendJson(response, 200, { event: publicEvent(updated, timeZone, count) });
+    return true;
+  }
+
   if (eventMatch && request.method === 'DELETE') {
-    const ip = request.socket.remoteAddress ?? 'desconocido';
-    if (pinBlocked(ip)) {
-      sendJson(response, 429, {
-        error: 'Demasiados intentos con el código. Espera un minuto e inténtalo otra vez.',
-      });
-      return true;
-    }
-    if (!pinMatches(readTeacherPin(request, url))) {
-      registerPinFailure(ip);
-      sendJson(response, 403, { error: 'Código del sensei incorrecto.' });
-      return true;
-    }
-    pinAttempts.delete(ip);
+    // Eliminar un evento es solo del Senpai (sesión SENPAI + código).
+    if (!(await senpaiAllowed(request, response, url, null))) return true;
 
     const id = decodeURIComponent(eventMatch[1]);
     const existing = await storage.getEvent(id);
