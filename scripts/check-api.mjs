@@ -564,6 +564,7 @@ async function checkEvents() {
     assert.equal(badKind.status, 400, 'un tipo de evento desconocido se rechaza');
     const pastDate = await api(base, '/api/events', {
       method: 'POST',
+      headers: admin,
       body: JSON.stringify({
         kind: 'examen',
         title: 'Examen viejo',
@@ -574,6 +575,32 @@ async function checkEvents() {
       }),
     });
     assert.equal(pastDate.status, 400, 'no se publican eventos con fecha pasada');
+
+    // 3b. El Senpai edita el evento (fecha, hora, descripcion); el alumno no.
+    const editedDate = futureDate(45);
+    const alumnoEdit = await api(base, `/api/events/${event.id}`, {
+      method: 'PATCH',
+      headers: { 'x-user-token': alumnoToken },
+      body: JSON.stringify({ date: editedDate, hour: 18, minute: 15, info: 'Cambio de alumno', pin }),
+    });
+    assert.equal(alumnoEdit.status, 403, 'un alumno no puede editar eventos');
+
+    const edited = await api(base, `/api/events/${event.id}`, {
+      method: 'PATCH',
+      headers: admin,
+      body: JSON.stringify({
+        date: editedDate,
+        hour: 18,
+        minute: 15,
+        info: 'Cambio de fecha confirmado por el sensei.',
+        pin,
+      }),
+    });
+    assert.equal(edited.status, 200, 'el Senpai edita el evento');
+    assert.equal(edited.body.event.date, editedDate, 'se guarda la nueva fecha');
+    assert.equal(edited.body.event.hour, 18, 'se guarda la nueva hora');
+    assert.equal(edited.body.event.minute, 15, 'se guardan los nuevos minutos');
+    assert.match(edited.body.event.info, /cambio de fecha/i, 'se guarda la nueva información');
 
     // 4. Cupos libres: se postulan dos alumnos distintos desde teléfonos distintos.
     const first = await api(base, `/api/events/${event.id}/signups`, {
@@ -635,15 +662,21 @@ async function checkEvents() {
     // 7. El sensei borra el evento y con él sus postulaciones.
     const badPin = await api(base, `/api/events/${event.id}`, {
       method: 'DELETE',
-      headers: { 'x-teacher-pin': 'otro-codigo' },
+      headers: { ...admin, 'x-teacher-pin': 'otro-codigo' },
     });
     assert.equal(badPin.status, 403, 'con un código incorrecto no se borra el evento');
 
+    const alumnoDelete = await api(base, `/api/events/${event.id}`, {
+      method: 'DELETE',
+      headers: { 'x-user-token': alumnoToken, 'x-teacher-pin': pin },
+    });
+    assert.equal(alumnoDelete.status, 403, 'un alumno con el código no borra eventos');
+
     const removed = await api(base, `/api/events/${event.id}`, {
       method: 'DELETE',
-      headers: { 'x-teacher-pin': pin },
+      headers: { ...admin, 'x-teacher-pin': pin },
     });
-    assert.equal(removed.status, 204, 'el sensei borra el evento');
+    assert.equal(removed.status, 204, 'el Senpai borra el evento');
 
     const empty = await api(base, `/api/events?tz=${encodeURIComponent(TZ)}`);
     assert.equal(empty.body.events.length, 0, 'ya no quedan eventos');
@@ -654,6 +687,7 @@ async function checkEvents() {
       'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABmX/9k=';
     const withPhoto = await api(base, '/api/events', {
       method: 'POST',
+      headers: admin,
       body: JSON.stringify({
         kind: 'convivencia',
         title: 'Convivencia con foto',
@@ -674,6 +708,7 @@ async function checkEvents() {
 
     const badPhoto = await api(base, '/api/events', {
       method: 'POST',
+      headers: admin,
       body: JSON.stringify({
         kind: 'torneo',
         title: 'Evento con foto inválida',
@@ -688,6 +723,7 @@ async function checkEvents() {
 
     const noPhoto = await api(base, '/api/events', {
       method: 'POST',
+      headers: admin,
       body: JSON.stringify({
         kind: 'examen',
         title: 'Examen sin foto',
@@ -703,10 +739,38 @@ async function checkEvents() {
     for (const created of [withPhoto.body.event.id, noPhoto.body.event.id]) {
       const cleanup = await api(base, `/api/events/${created}`, {
         method: 'DELETE',
-        headers: { 'x-teacher-pin': pin },
+        headers: { ...admin, 'x-teacher-pin': pin },
       });
       assert.equal(cleanup.status, 204, 'la prueba de foto limpia lo que publicó');
     }
+
+    // 9. Asistencia administrada: el Senpai quita la confirmación de otro;
+    //    el alumno (aunque escriba el código) no puede.
+    const classes = await api(base, `/api/classes?tz=${encodeURIComponent(TZ)}`);
+    const ninosClass = classes.body.classes.find((row) => row.id.startsWith('ninos-'));
+    const confirmation = await api(base, '/api/confirmations', {
+      method: 'POST',
+      headers: { 'x-owner-token': PHONE_A },
+      body: JSON.stringify({ class_id: ninosClass.id, student_name: 'Ana Pérez', tz: TZ }),
+    });
+    assert.equal(confirmation.status, 201, 'el alumno confirma su asistencia');
+    const confirmationPath = `/api/confirmations/${confirmation.body.confirmation.id}?tz=${encodeURIComponent(TZ)}`;
+
+    const alumnoRemove = await api(base, confirmationPath, {
+      method: 'DELETE',
+      headers: { 'x-user-token': alumnoToken, 'x-teacher-pin': pin },
+    });
+    assert.equal(alumnoRemove.status, 403, 'un alumno no administra la asistencia de otro');
+
+    const senpaiRemove = await api(base, confirmationPath, {
+      method: 'DELETE',
+      headers: { ...admin, 'x-teacher-pin': pin },
+    });
+    assert.equal(senpaiRemove.status, 204, 'el Senpai quita la asistencia de un alumno');
+
+    const remaining = await api(base, `/api/confirmations?tz=${encodeURIComponent(TZ)}`);
+    assert.equal(remaining.body.confirmations.length, 0, 'la asistencia administrada se borró');
+  }
   } finally {
     await server.stop();
   }
