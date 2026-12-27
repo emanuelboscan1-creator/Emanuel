@@ -100,17 +100,6 @@ export async function loginAccount(email: string, password: string): Promise<Acc
   return data.user;
 }
 
-/** Cuenta guardada en este teléfono, o null si no hay sesión. */
-export async function fetchAccount(): Promise<AccountUser | null> {
-  const token = getAccountToken();
-  if (!token) return null;
-  try {
-    const response = await fetch('/api/account', { headers: { 'x-user-token': token } });
-    if (response.status === 401) {
-      saveAccountToken(null);
-      return null;
-    }
-    if (!response.ok) return null;
 export interface AccountState {
   user: AccountUser | null;
   /** Ya existe una cuenta SENPAI autorizada en este dojo. */
@@ -145,7 +134,7 @@ export async function fetchAccount(): Promise<AccountUser | null> {
 }
 
 /**
- * Autoriza la cuenta abierta como SENPAI con el código del sentido.
+ * Autoriza la cuenta abierta como SENPAI con el código del sensei.
  * El servidor comprueba la sesión y el código; si ya existe otra cuenta
  * SENPAI o el código no coincide, responde con error y no cambia el rol.
  */
@@ -156,6 +145,8 @@ export async function claimSenpai(pin: string): Promise<AccountUser> {
   });
   return data.user;
 }
+
+export async function updateAccount(
   fields: Partial<AccountProfile> & { password?: string },
 ): Promise<AccountUser> {
   const data = await request<{ user: AccountUser }>('/api/account', {
