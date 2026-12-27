@@ -201,6 +201,23 @@ export async function removeEvent(id: string, teacherPin: string): Promise<void>
   });
 }
 
+/** Edita un evento existente. Solo la cuenta SENPAI con sesión y código. */
+export async function updateEvent(
+  id: string,
+  input: EventInput,
+  teacherPin: string,
+): Promise<DojoEvent> {
+  const data = await request<{ event: ApiEvent }>(
+    `/api/events/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: { 'x-teacher-pin': teacherPin },
+      body: JSON.stringify({ ...input, pin: teacherPin, tz: browserTimeZone() }),
+    },
+  );
+  return mapEvent(data.event);
+}
+
 
 /**
  * Postula al alumno en un evento. Cupos libres: el servidor no limita cuántos

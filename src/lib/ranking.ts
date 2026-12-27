@@ -5,10 +5,12 @@
  * las posiciones son los mismos en todos los teléfonos y sobreviven aunque se
  * cierre la app o se cambie de dispositivo.
  *
- * Cualquiera puede CONSULTAR el ranking. Solo el sensei (código del profesor,
- * cabecera `x-teacher-pin`) puede registrar competidores, torneos, resultados
- * o cambiar la puntuación.
+ * Cualquiera puede CONSULTAR el ranking. Solo la cuenta SENPAI con su sesión
+ * abierta y el código del sensei (`x-teacher-pin`) puede registrar
+ * competidores, torneos, resultados o cambiar la puntuación.
  */
+
+import { getAccountToken } from '@/lib/account';
 
 export interface RankingConfig {
   tournament: number;
@@ -130,6 +132,9 @@ async function request<T>(path: string, init?: RequestInit, pin?: string): Promi
       ...init,
       headers: {
         'Content-Type': 'application/json',
+        // La sesión va en todas las peticiones: el servidor comprueba aquí que
+        // la cuenta sea SENPAI y además valida el código del sensei.
+        ...(getAccountToken() ? { 'x-user-token': String(getAccountToken()) } : {}),
         ...(pin ? { 'x-teacher-pin': pin } : {}),
         ...(init?.headers ?? {}),
       },
