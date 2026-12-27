@@ -490,8 +490,10 @@ async function checkEvents() {
     const { base } = server;
     const pin = 'secreto-prueba';
     const eventDate = futureDate(30);
+    const { senpaiToken, alumnoToken } = await createRoles(base, pin);
+    const admin = { 'x-user-token': senpaiToken };
 
-    // 1. Sin el código del sensei no se puede publicar.
+    // 1. Sin sesión SENPAI no se puede publicar: ni anónimo ni alumno con código.
     const noPin = await api(base, '/api/events', {
       method: 'POST',
       body: JSON.stringify({
@@ -503,11 +505,27 @@ async function checkEvents() {
         info: 'Sala principal',
       }),
     });
-    assert.equal(noPin.status, 403, 'sin el código del sensei no se publica un evento');
+    assert.equal(noPin.status, 401, 'sin sesión no se publica un evento');
+
+    const alumnoPublish = await api(base, '/api/events', {
+      method: 'POST',
+      headers: { 'x-user-token': alumnoToken },
+      body: JSON.stringify({
+        kind: 'torneo',
+        title: 'Copa Kemono (alumno)',
+        date: eventDate,
+        hour: 9,
+        minute: 30,
+        info: 'Intento de un alumno',
+        pin,
+      }),
+    });
+    assert.equal(alumnoPublish.status, 403, 'un alumno con el código no publica eventos');
 
     // 2. El sensei publica un torneo con fecha, hora e información.
     const created = await api(base, '/api/events', {
       method: 'POST',
+      headers: admin,
       body: JSON.stringify({
         kind: 'torneo',
         title: 'Copa Kemono 2026',
@@ -519,7 +537,7 @@ async function checkEvents() {
         tz: TZ,
       }),
     });
-    assert.equal(created.status, 201, 'el sensei publica el evento con su código');
+    assert.equal(created.status, 201, 'el Senpai publica el evento con su código');
     const event = created.body.event;
     assert.equal(event.kind, 'torneo', 'el tipo de evento es torneo');
     assert.equal(event.kind_label, 'Torneo', 'el evento se muestra con su etiqueta');
@@ -533,6 +551,7 @@ async function checkEvents() {
     // 3. Tipos válidos y fecha pasada.
     const badKind = await api(base, '/api/events', {
       method: 'POST',
+      headers: admin,
       body: JSON.stringify({
         kind: 'fiesta',
         title: 'Otra cosa',
