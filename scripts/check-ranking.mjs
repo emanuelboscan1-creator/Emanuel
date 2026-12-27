@@ -99,7 +99,16 @@ async function api(base, pathname, init = {}) {
   return { status: response.status, body };
 }
 
-const PIN_HEADER = { 'x-teacher-pin': PIN };
+// Se completa al crear la sesión SENPAI: el código solo vale con esa sesión.
+let PIN_HEADER = { 'x-teacher-pin': PIN };
+let ALUMNO_TOKEN = '';
+
+async function createAccount(base, email, name, age, category) {
+  return api(base, '/api/account/register', {
+    method: 'POST',
+    body: JSON.stringify({ email, password: 'clave-segura', name, age, category, belt: 'Negro' }),
+  });
+}
 
 function findGender(publicBody, categoryKey, genderKey) {
   const category = publicBody.categories.find((row) => row.key === categoryKey);
@@ -114,6 +123,35 @@ async function main() {
   let server = await startServer(4721, dataDir);
 
   try {
+    // Cuenta del Senpai: nace ALUMNO y se autoriza una sola vez con el código.
+    const senpaiAccount = await createAccount(
+      server.base,
+      'senpai-ranking@dojo.test',
+      'Sensei Ranking',
+      40,
+      'Adultos',
+    );
+    assert.equal(senpaiAccount.status, 201, 'se crea la cuenta del sensei');
+    assert.equal(senpaiAccount.body.user.role, 'ALUMNO', 'una cuenta nueva nace ALUMNO');
+    const alumnoAccount = await createAccount(
+      server.base,
+      'alumno-ranking@dojo.test',
+      'Alumno Ranking',
+      12,
+      'Niños',
+    );
+    assert.equal(alumnoAccount.status, 201, 'se crea la cuenta del alumno');
+    ALUMNO_TOKEN = alumnoAccount.body.token;
+
+    const claimed = await api(server.base, '/api/account/senpai', {
+      method: 'POST',
+      headers: { 'x-user-token': senpaiAccount.body.token },
+      body: JSON.stringify({ pin: PIN }),
+    });
+    assert.equal(claimed.status, 200, 'el código del sensei autoriza la cuenta');
+    assert.equal(claimed.body.user.role, 'SENPAI', 'la cuenta del sensei queda como SENPAI');
+    PIN_HEADER = { 'x-teacher-pin': PIN, 'x-user-token': senpaiAccount.body.token };
+
     // 0. La estructura del ranking es pública y trae las 6 combinaciones.
     const initial = await api(server.base, `/api/ranking?tz=${encodeURIComponent(TZ)}&year=${YEAR}`);
     assert.equal(initial.status, 200, 'GET /api/ranking debe responder 200');
@@ -127,20 +165,41 @@ async function main() {
       'la puntuación inicial es editable pero existe por defecto',
     );
 
-    // 1. Alumnos y personas sin código NO pueden modificar nada.
+    // 1. Alumnos y personas sin sesión SENPAI NO pueden modificar nada.
     const noPin = await api(server.base, '/api/ranking/competitors', {
       method: 'POST',
       body: JSON.stringify({ name: 'Intruso', category: 'ninos', gender: 'masculino' }),
     });
-    assert.equal(noPin.status, 403, 'sin código del sensei no se puede agregar competidores');
+    assert.equal(noPin.status, 401, 'sin sesión no se agregan competidores');
+
+    const alumnoWithPin = await api(server.base, '/api/ranking/competitors', {
+      method: 'POST',
+      headers: { 'x-user-token': ALUMNO_TOKEN, 'x-teacher-pin': PIN },
+      body: JSON.stringify({ name: 'Alumno Intruso', category: 'ninos', gender: 'masculino' }),
+    });
+    assert.equal(alumnoWithPin.status, 403, 'un alumno con el código no agrega competidores');
+
+    const alumnoConfig = await api(server.base, '/api/ranking/config', {
+      method: 'PUT',
+      headers: { 'x-user-token': ALUMNO_TOKEN, 'x-teacher-pin': PIN },
+      body: JSON.stringify({ tournament: 999 }),
+    });
+    assert.equal(alumnoConfig.status, 403, 'un alumno con el código no cambia la puntuación');
+
     const badPin = await api(server.base, '/api/ranking/config', {
       method: 'PUT',
-      headers: { 'x-teacher-pin': 'incorrecta' },
+      headers: { 'x-teacher-pin': 'incorrecta', 'x-user-token': PIN_HEADER['x-user-token'] },
       body: JSON.stringify({ tournament: 999 }),
     });
     assert.equal(badPin.status, 403, 'un código incorrecto no puede cambiar la puntuación');
+
+    const alumnoAdmin = await api(server.base, '/api/ranking/admin', {
+      headers: { 'x-user-token': ALUMNO_TOKEN, 'x-teacher-pin': PIN },
+    });
+    assert.equal(alumnoAdmin.status, 403, 'el panel del sensei no se abre para un alumno');
+
     const noPinAdmin = await api(server.base, '/api/ranking/admin');
-    assert.equal(noPinAdmin.status, 403, 'el panel del sensei exige el código');
+    assert.equal(noPinAdmin.status, 401, 'el panel del sensei exige sesión');
 
     // 2. El sensei agrega competidores en las seis categorías.
     const roster = {
