@@ -35,7 +35,7 @@ const EVENT_COLUMNS =
 const SIGNUP_COLUMNS = 'select=id,event_id,student_name,created_at,owner_token';
 const USERS_TABLE = 'dojo_users';
 const SESSIONS_TABLE = 'dojo_sessions';
-const USER_COLUMNS = 'select=id,email,password_hash,name,age,category,belt,avatar,created_at';
+const USER_COLUMNS = 'select=id,email,password_hash,name,age,category,belt,avatar,role,created_at';
 const SESSION_COLUMNS = 'select=token_hash,user_id,expires_at';
 
 // Limpieza pedida por el sensei: borra las confirmaciones de prueba del 2 de
@@ -144,7 +144,9 @@ function createSupabaseBackend({ url, key }) {
       await call(`${SIGNUPS_TABLE}?select=id&limit=1`);
       // Cuentas de los alumnos: pedimos avatar a propósito para que una tabla
       // creada por una versión anterior se complete con la migración.
-      await call(`${USERS_TABLE}?select=id,avatar&limit=1`);
+      // Pedimos role a propósito: si la tabla es anterior al sistema de roles,
+      // el error dispara la migración que agrega la columna y sus permisos.
+      await call(`${USERS_TABLE}?select=id,avatar,role&limit=1`);
       await call(`${SESSIONS_TABLE}?select=token_hash&limit=1`);
       // Ranking de competidores: si faltan las tablas, ensureSchema las crea.
       await call(`${COMPETITORS_TABLE}?select=id,avatar&limit=1`);
@@ -250,6 +252,15 @@ function createSupabaseBackend({ url, key }) {
       return rows?.[0] ?? null;
     },
 
+    async updateEvent(id, fields) {
+      const rows = await call(`${EVENTS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(fields),
+      });
+      return rows?.[0] ?? null;
+    },
+
     async removeEvent(id) {
       const rows = await call(`${EVENTS_TABLE}?id=eq.${encodeURIComponent(id)}`, {
         method: 'DELETE',
@@ -300,6 +311,23 @@ function createSupabaseBackend({ url, key }) {
     async getUser(id) {
       const rows = await call(`${USERS_TABLE}?${USER_COLUMNS}&id=eq.${encodeURIComponent(id)}`);
       return rows?.[0] ?? null;
+    },
+
+    async findSenpai() {
+      const rows = await call(`${USERS_TABLE}?${USER_COLUMNS}&role=eq.SENPAI&limit=1`);
+      return rows?.[0] ?? null;
+    },
+
+    // Autoriza una cuenta como SENPAI solo si todavía no existe ninguna.
+    // El cambio de rol ocurre dentro de dojo_claim_senpai (base de datos):
+    // la columna role no se puede escribir directamente por la API REST.
+    async claimSenpai(userId) {
+      await call('rpc/dojo_claim_senpai', {
+        method: 'POST',
+        body: JSON.stringify({ p_user_id: userId }),
+      });
+      const row = await this.getUser(userId);
+      return row && row.role === 'SENPAI' ? row : null;
     },
 
     async listUsersByIds(ids) {
@@ -700,6 +728,14 @@ function createFileBackend() {
       return event;
     },
 
+    async updateEvent(id, fields) {
+      const event = store.events.find((row) => row.id === id);
+      if (!event) return null;
+      Object.assign(event, fields);
+      await persist();
+      return event;
+    },
+
     async removeEvent(id) {
       const index = store.events.findIndex((row) => row.id === id);
       if (index === -1) return null;
@@ -752,6 +788,23 @@ function createFileBackend() {
       return store.users.find((row) => row.id === id) ?? null;
     },
 
+    async findSenpai() {
+      return store.users.find((row) => row.role === 'SENPAI') ?? null;
+    },
+
+    async claimSenpai(userId) {
+      const user = store.users.find((row) => row.id === userId);
+      if (!user) return null;
+      const existing = store.users.find(
+        (row) => row.role === 'SENPAI' && row.id !== userId,
+      );
+      if (existing) return null;
+      user.role = 'SENPAI';
+      user.updated_at = new Date().toISOString();
+      await persist();
+      return user;
+    },
+
     async createUser({ email, password_hash, name, age, category, belt, avatar }) {
       const user = {
         id: crypto.randomUUID(),
@@ -762,6 +815,8 @@ function createFileBackend() {
         category,
         belt,
         avatar: avatar ?? '',
+        // Toda cuenta nueva es ALUMNO; el rol SENPAI solo se autoriza aparte.
+        role: 'ALUMNO',
         created_at: new Date().toISOString(),
       };
       store.users.push(user);
@@ -772,7 +827,9 @@ function createFileBackend() {
     async updateUser(id, fields) {
       const user = store.users.find((row) => row.id === id);
       if (!user) return null;
-      Object.assign(user, fields, { updated_at: new Date().toISOString() });
+      // El rol nunca se cambia por aquí: solo claimSenpai lo autoriza.
+      const { role: _ignoredRole, ...safeFields } = fields ?? {};
+      Object.assign(user, safeFields, { updated_at: new Date().toISOString() });
       await persist();
       return user;
     },
